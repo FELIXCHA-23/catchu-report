@@ -429,6 +429,42 @@
     return out;
   }
 
+  // 초등부 풀이 줄: 문제 아래 빈 곳(contentBottom ~ cellBottom)에 연한 회색 가는 가로줄 5줄.
+  // 1~4번째 줄은 칸 전체 너비, 5번째 줄은 오른쪽 절반에 "답 :" + 밑줄.
+  // 줄 간격은 빈 곳을 5등분한 값 — 10mm보다 넓으면 15% 줄여 아래 여백을 조금 남기고, 10mm 이하면 줄이지 않고 빈 곳에 꼭 맞춤
+  const WORK_MM = PAGE_W / 210;          // 1mm = 약 7.9px
+  const WORK_TOP_PAD = WORK_MM * 2;      // 문제 끝과 첫 줄 위 칸 사이에 둘 여유
+  const WORK_BOT_PAD = WORK_MM * 1.5;    // 칸 아래 끝(다음 문제·쪽 아래)과의 여유
+  function workLineGap(room) {
+    const d = room / 5;
+    return d > WORK_MM * 10 ? d * 0.85 : d;
+  }
+  function drawWorkLines(ctx, x, w, contentBottom, cellBottom) {
+    const start = contentBottom + WORK_TOP_PAD;
+    const room = cellBottom - WORK_BOT_PAD - start;
+    const d = workLineGap(room);
+    if (!(d >= WORK_MM * 4)) return;       // 줄을 그을 자리가 거의 없으면(4mm 미만) 긋지 않음
+    ctx.save();
+    ctx.strokeStyle = '#c4c4c4'; ctx.lineWidth = 2; ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let i = 1; i <= 4; i++) {
+      const ly = Math.round(start + d * i) + 0.5;
+      ctx.moveTo(x, ly); ctx.lineTo(x + w, ly);
+    }
+    // 5번째 줄: 오른쪽 절반에 "답 : ______"
+    const ly5 = Math.round(start + d * 5) + 0.5;
+    const half = x + w / 2;
+    const fs = Math.round(Math.min(34, Math.max(24, d * 0.42)));
+    ctx.font = `500 ${fs}px ${FONT}`;
+    const label = '답 :';
+    const lw = ctx.measureText(label).width;
+    ctx.moveTo(half + lw + 14, ly5); ctx.lineTo(x + w, ly5);
+    ctx.stroke();
+    ctx.fillStyle = '#8a8a8a'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+    ctx.fillText(label, half, ly5 - 6);
+    ctx.restore();
+  }
+
   function fitImage(ctx, img, x, y, maxW, maxH, maxScale) {
     const s = Math.min(maxW / img.width, maxH / img.height, maxScale || 1.6);
     const w = img.width * s, h = img.height * s;
@@ -574,6 +610,10 @@
     const hasAns = acs.length > 0;
     const metaTitle = opts.title || '';
     const geo = pi => { const top = pi === 0 ? TOP : TOP_NEXT; return { top, cellH: (BOT - top - GAP) / 2, colH: BOT - top }; };
+    // 초등부 재시험지: 문제마다 아래 빈 곳에 식을 쓰는 풀이 줄 5줄(마지막 줄은 "답 :")을 그림.
+    // 한 칸에 넣으면 줄 간격이 7mm도 안 나오는 긴 문제는 열 하나(위아래 두 칸)를 통째로 씀
+    const workLines = !!opts.workLines;
+    const LINE_MIN = WORK_MM * 7, LINE_ROOM = 5 * LINE_MIN + WORK_TOP_PAD + WORK_BOT_PAD;
     // 모든 문제를 같은 배율로 붙여서 글자·번호 크기가 문제마다 달라지지 않게 함
     const baseScale = Math.min(1.6, ...crops.map(c => colW / c.img.width));
     const placed = [];   // { pi, col, row, img, sy, sh, sc, first }
@@ -584,7 +624,7 @@
       if (row > 1) nextCol();
       let g = geo(pi);
       const needH = (img.height - mt) * baseScale;
-      if (needH <= g.cellH * 1.12) {
+      if (workLines ? needH + LINE_ROOM <= g.cellH : needH <= g.cellH * 1.12) {
         // 한 칸 (살짝 넘치는 것만 그 칸에 맞게 조금 줄임)
         const sc = Math.min(baseScale, (g.cellH + mt * baseScale) / img.height);
         placed.push({ pi, col, row, img, sy: 0, sh: img.height, sc, mt, first: true });
@@ -596,7 +636,7 @@
       g = geo(pi);
       if (needH <= g.colH * 1.08) {
         const sc = Math.min(baseScale, (g.colH + mt * baseScale) / img.height);
-        placed.push({ pi, col, row: 0, img, sy: 0, sh: img.height, sc, mt, first: true });
+        placed.push({ pi, col, row: 0, img, sy: 0, sh: img.height, sc, mt, first: true, whole: true });
         row = 2;
         return;
       }
@@ -608,7 +648,7 @@
         const room = Math.floor((g.colH + (first ? mt * sc : 0)) / sc);
         let ey = img.height;
         if (sy + room < img.height) ey = findBreakRow(img, sy + Math.floor(room * 0.55), sy + room);
-        placed.push({ pi, col, row: 0, img, sy, sh: ey - sy, sc, mt: first ? mt : 0, first });
+        placed.push({ pi, col, row: 0, img, sy, sh: ey - sy, sc, mt: first ? mt : 0, first, whole: true });
         first = false;
         sy = ey;
         row = 2;
@@ -630,6 +670,10 @@
         ctx.beginPath(); ctx.rect(x - 4, top - 6, colW + 8, BOT - top + 6); ctx.clip();   // 옆 열·아래 여백으로 넘치지 않게
         ctx.drawImage(o.img, 0, o.sy, o.img.width, o.sh, x, y, o.img.width * o.sc, o.sh * o.sc);
         ctx.restore();
+        // 풀이 줄: 문제의 마지막 조각 아래, 그 문제가 쓰는 칸(한 칸이면 그 칸, 열 전체면 열 끝)의 빈 곳에 덧그림
+        if (workLines && o.sy + o.sh >= o.img.height - 2) {
+          drawWorkLines(ctx, x, colW, y + o.sh * o.sc, o.whole ? BOT : top + o.row * (cellH + GAP) + cellH);
+        }
       });
       drawFooter(ctx, `재시험 ${opts.studentName || ''} · ${p + 1}/${totalPages}`);
       pages.push(cv);

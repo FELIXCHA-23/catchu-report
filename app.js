@@ -715,6 +715,8 @@ const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
 function weekdayKo(iso) { return WEEKDAY_KO[new Date(iso + 'T00:00:00').getDay()]; }
 // 초등은 금요일 주간 시험이 아니라 등원하는 날마다 시험을 보므로 회차를 날짜(요일)로 지정함
 function isElementaryGrade(g) { return /^초/.test(g || ''); }
+// 초등부 학생의 재시험지·오답 모음에는 문제마다 식을 쓰는 풀이 줄(5줄)을 넣음 — 학생 학년(없으면 회차 학년)이 초등일 때만
+function retestWorkLines(student, round) { const g = (student && (student.examGrade || student.grade)) || (round && round.grade) || ''; return isElementaryGrade(g); }
 const ELEMENTARY_DAILY_UNTIL = '2026-12-18'; // 이 날짜까지는 등원일마다 시험
 // 초등 시험지의 문항별 난이도는 전부 2("중하")로 고정
 function elementaryFixedDifficulty(total) {
@@ -2295,7 +2297,7 @@ function scheduleRetestGen(round, student, wrong) {
     try {
       const paperBuf = await window.KMMS.fetchBuf(round.retestPath);
       const ansBuf = round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
-      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText() });
+      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
       if (seq !== retestGenSeq) return;
       if (retestGenUrl) URL.revokeObjectURL(retestGenUrl);
       retestGenUrl = URL.createObjectURL(res.blob);
@@ -3495,7 +3497,7 @@ async function buildCollect() {
     }
     const first = roundLabel(items[0].round), last = roundLabel(items[items.length - 1].round);
     const res = await window.RETEST.build({
-      sources, studentName: student.name, dateText: todayText(),
+      sources, studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, items[0].round),
       title: `${student.grade || items[0].round.grade || ''} 오답 모음${colMode === 'retest' ? '' : colMode === 'main' ? '(원래 문제)' : '(원래·유사 섞음)'} · ${first === last ? first : first + ' ~ ' + last}`.trim(),
       onProgress: (i, n) => { wrap.innerHTML = `<span class="field-hint">문제를 뽑는 중… (${i + 1}/${n})</span>`; },
     });
@@ -3688,7 +3690,7 @@ function renderRetestTabPdf() {
     try {
       const paperBuf = await window.KMMS.fetchBuf(round.retestPath);
       const ansBuf = round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
-      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText() });
+      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
       if (seq !== rtTabSeq) return;
       if (rtTabUrl) URL.revokeObjectURL(rtTabUrl);
       rtTabUrl = URL.createObjectURL(res.blob);
