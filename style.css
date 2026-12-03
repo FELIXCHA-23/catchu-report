@@ -756,16 +756,25 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 .rrc-item input { margin: 0; cursor: pointer; }
 .rrc-item.off { opacity: 0.45; text-decoration: line-through; }
 
-/* 오답 모음: 문항별 넣기·빼기 */
+/* 오답 모음: 문항별 넣기·빼기 (문제 그림을 펼쳐 보여 줌) */
 .col-qlist { margin-top: 8px; }
-.col-q-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.col-q-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; position: sticky; top: 0; z-index: 2; background: var(--surface-card); padding: 6px 0; }
 .col-q-head .field-hint { margin-right: 6px; }
 .btn.btn-sm { padding: 3px 10px; font-size: 12px; }
-.col-q-round { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-top: 1px dashed var(--border); }
-.col-q-rlabel { min-width: 96px; font-size: 13px; font-weight: 600; }
-.col-q-rlabel small { display: block; font-weight: 400; font-size: 11px; opacity: .7; }
-.col-q-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
-.col-q { border: 1px solid var(--border); background: transparent; color: inherit; opacity: .5; text-decoration: line-through; border-radius: 7px; padding: 4px 9px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.2; text-align: left; }
-.col-q small { display: block; font-size: 10px; opacity: .7; text-decoration: none; }
-.col-q.on { opacity: 1; text-decoration: none; border-color: var(--accent, #c8102e); background: var(--accent-fill, rgba(200,16,46,.08)); font-weight: 600; }
-@media (max-width: 600px) { .col-q-round { flex-direction: column; gap: 4px; } }
+.col-q-round { padding: 10px 0; border-top: 1px dashed var(--border); }
+.col-q-rlabel { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+.col-q-rlabel small { font-weight: 400; font-size: 12px; opacity: .75; margin-left: 4px; }
+.col-q-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.col-q { border: 2px solid var(--border); border-radius: 10px; padding: 8px; cursor: pointer; opacity: .45; transition: opacity .12s, border-color .12s; }
+.col-q:focus-visible { outline: 2px solid var(--accent, #c8102e); outline-offset: 2px; }
+.col-q.on { opacity: 1; border-color: var(--accent, #c8102e); background: var(--accent-fill, rgba(200,16,46,.05)); }
+.col-q-top { display: flex; align-items: center; gap: 6px; font-size: 14px; margin-bottom: 6px; }
+.col-q-top small { font-size: 11px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.col-q-check { width: 18px; height: 18px; border: 2px solid var(--border); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; }
+.col-q.on .col-q-check { background: var(--accent, #c8102e); border-color: var(--accent, #c8102e); color: #fff; }
+.col-q-state { margin-left: auto; font-size: 12px; font-weight: 700; flex: none; }
+.col-q:not(.on) .col-q-state { color: #888; }
+.col-q.on .col-q-state { color: var(--accent, #c8102e); }
+.col-q-img { background: #fff; border-radius: 6px; min-height: 60px; display: flex; align-items: center; justify-content: center; }
+.col-q-img img { width: 100%; height: auto; display: block; border-radius: 6px; }
+@media (max-width: 600px) { .col-q-cards { grid-template-columns: 1fr; } }

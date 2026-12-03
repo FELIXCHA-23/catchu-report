@@ -3437,8 +3437,15 @@ function collectItemsFor(studentId) {
     .filter(x => x.round && (!lo || !hi || (roundWeekDate(x.round, wmap) >= lo && roundWeekDate(x.round, wmap) <= hi)))
     .sort((x, y) => roundWeekDate(x.round, wmap).localeCompare(roundWeekDate(y.round, wmap)) || x.round.date.localeCompare(y.round.date));
 }
-// 담당 선생님이 오답 모음에서 뺀 문항 — '학생id|회차id|번호' (처음엔 아무것도 안 뺌 = 전부 넣음). 다른 학생·기간으로 갔다 와도 유지
-const colExcluded = new Set();
+// 담당 선생님이 오답 모음에서 뺀 문항 — '학생id|회차id|번호' (처음엔 아무것도 안 뺌 = 전부 넣음).
+// 이 컴퓨터(브라우저)에 저장해 두어서 다른 학생·기간으로 갔다 오거나 새로고침해도 그대로 남음
+const colExcluded = (() => { try { return new Set(JSON.parse(localStorage.getItem('kmms_col_excluded') || '[]')); } catch (e) { return new Set(); } })();
+function saveColExcluded() { try { localStorage.setItem('kmms_col_excluded', JSON.stringify([...colExcluded])); } catch (e) {} }
+// 문제 그림 보관 (같은 시험지·번호는 한 번만 그림): '파일경로|번호' → 그림 주소(없으면 '')
+const colImgCache = new Map();
+let colImgSeq = 0;
+// 화면에 보여 줄 문제 파일: 출력할 문제 방식에 맞춰 (섞어서는 본시험지 우선, 없으면 재시험지)
+function colViewPath(round) { return colMode === 'retest' ? round.retestPath : colMode === 'main' ? round.examPath : (round.examPath || round.retestPath); }
 const colKey = (sid, roundId, q) => sid + '|' + roundId + '|' + q;
 // 이 회차에서 실제로 오답 모음에 넣을 번호 (선생님이 뺀 번호 제외, 겹치는 번호 정리)
 function colPickedNums(sid, x) { return [...new Set(x.result.wrong)].filter(q => !colExcluded.has(colKey(sid, x.round.id, q))); }
@@ -3479,22 +3486,77 @@ function updateCollectInfo() {
   info.innerHTML = !sid ? '' : !items.length ? '이 기간에는 틀린 문항이 없어요.'
     : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 오답 ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
       + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '');
-  // 문항별 넣기·빼기: 회차마다 틀린 번호를 버튼으로 보여 주고, 누르면 넣기↔빼기
+  // 문항별 넣기·빼기: 회차마다 틀린 문제를 그림으로 전부 펼쳐 보여 주고, 문제를 누르면 넣기↔빼기
   if (!qBox) return;
-  if (!ok.length) { qBox.innerHTML = ''; return; }
-  qBox.innerHTML = `<div class="col-q-head"><span class="field-hint">문항을 누르면 넣기·빼기가 바뀌어요. <b>${picked}</b> / ${total}문항 넣음</span>
-      <button type="button" class="btn ghost btn-sm" data-col-all="1">전부 넣기</button> <button type="button" class="btn ghost btn-sm" data-col-all="0">전부 빼기</button></div>`
-    + ok.map(x => {
-      const nums = [...new Set(x.result.wrong)].sort((a, b) => a - b);
-      const inCnt = colPickedNums(sid, x).length;
-      return `<div class="col-q-round"><div class="col-q-rlabel">${escapeHtml(roundLabel(x.round))}<small>${shortDate(x.round.date)} · ${inCnt}/${nums.length}</small>
-          ${colMode === 'mix' && !(x.round.examPath && x.round.retestPath) ? '<small style="color:#c0392b;">' + (x.round.examPath ? '재시험지 없음' : '본시험지 없음') + '</small>' : ''}</div>
-        <div class="col-q-chips">${nums.map(q => {
-          const on = !colExcluded.has(colKey(sid, x.round.id, q));
-          const t = typeForQuestion(x.round, q);
-          return `<button type="button" class="col-q${on ? ' on' : ''}" data-col-r="${x.round.id}" data-col-q="${q}" title="${t ? escapeHtml(t.name) + ' · ' : ''}${on ? '넣음 — 누르면 빼요' : '뺌 — 누르면 넣어요'}">${on ? '✓ ' : ''}${q}번${t ? `<small>${escapeHtml(t.name.length > 10 ? t.name.slice(0, 10) + '…' : t.name)}</small>` : ''}</button>`;
-        }).join('')}</div></div>`;
-    }).join('');
+  if (!ok.length) { qBox.innerHTML = ''; qBox.dataset.sig = ''; colImgSeq++; return; }
+  const sig = sid + '|' + colMode + '|' + ok.map(x => x.round.id + ':' + x.result.wrong.join(',')).join(';');
+  if (qBox.dataset.sig !== sig) {
+    qBox.dataset.sig = sig;
+    qBox.innerHTML = `<div class="col-q-head"><span class="field-hint">문제를 누르면 넣기·빼기가 바뀌어요. <b class="col-q-total"></b></span>
+        <button type="button" class="btn ghost btn-sm" data-col-all="1">전부 넣기</button> <button type="button" class="btn ghost btn-sm" data-col-all="0">전부 빼기</button> <button type="button" class="btn primary btn-sm" data-col-build="1">고른 문항으로 오답 모음 만들기</button></div>`
+      + ok.map(x => {
+        const nums = [...new Set(x.result.wrong)].sort((a, b) => a - b);
+        return `<div class="col-q-round" data-col-round="${x.round.id}"><div class="col-q-rlabel">${escapeHtml(roundLabel(x.round))} <small>${shortDate(x.round.date)} · <span class="col-q-rcnt"></span></small>
+            ${colMode === 'mix' && !(x.round.examPath && x.round.retestPath) ? '<small style="color:#c0392b;">' + (x.round.examPath ? '재시험지 없음' : '본시험지 없음') + '</small>' : ''}</div>
+          <div class="col-q-cards">${nums.map(q => {
+            const t = typeForQuestion(x.round, q);
+            return `<div class="col-q" role="button" tabindex="0" data-col-r="${x.round.id}" data-col-q="${q}">
+              <div class="col-q-top"><span class="col-q-check"></span><b>${q}번</b>${t ? `<small>${escapeHtml(t.name)}</small>` : ''}<span class="col-q-state"></span></div>
+              <div class="col-q-img" data-col-img="${escapeHtml((colViewPath(x.round) || '') + '|' + q)}"><span class="field-hint">문제를 불러오는 중…</span></div></div>`;
+          }).join('')}</div></div>`;
+      }).join('');
+    loadColImages(ok);
+  }
+  refreshColMarks(sid, ok, picked, total);
+}
+// 넣기·빼기 표시만 바꿈 (문제 그림은 그대로)
+function refreshColMarks(sid, ok, picked, total) {
+  const qBox = document.getElementById('colQList');
+  if (!qBox) return;
+  qBox.querySelectorAll('.col-q').forEach(el => {
+    const on = !colExcluded.has(colKey(sid, el.dataset.colR, Number(el.dataset.colQ)));
+    el.classList.toggle('on', on);
+    el.querySelector('.col-q-check').textContent = on ? '✓' : '';
+    el.querySelector('.col-q-state').textContent = on ? '넣음' : '뺌';
+  });
+  const tot = qBox.querySelector('.col-q-total');
+  if (tot) tot.textContent = `${picked} / ${total}문항 넣음`;
+  ok.forEach(x => {
+    const el = qBox.querySelector(`[data-col-round="${x.round.id}"] .col-q-rcnt`);
+    if (el) el.textContent = `${colPickedNums(sid, x).length} / ${new Set(x.result.wrong).size}문항 넣음`;
+  });
+}
+// 회차마다 시험지를 한 번 읽어서 틀린 문제들을 그림으로 채움 (다른 학생·기간을 고르면 멈춤)
+async function loadColImages(ok) {
+  const seq = ++colImgSeq;
+  const fill = (key, url) => document.querySelectorAll(`[data-col-img="${CSS.escape(key)}"]`).forEach(box => {
+    box.innerHTML = url ? `<img src="${url}" alt="">` : '<span class="field-hint">시험지에서 이 번호의 문제를 찾지 못했어요.</span>';
+  });
+  const notReady = !(window.KMMS && window.KMMS.ready && window.RETEST && window.RETEST.renderProblems);
+  for (const x of ok) {
+    if (seq !== colImgSeq) return;
+    const path = colViewPath(x.round);
+    const nums = [...new Set(x.result.wrong)].sort((a, b) => a - b);
+    const todo = nums.filter(q => !colImgCache.has(path + '|' + q));
+    nums.filter(q => colImgCache.has(path + '|' + q)).forEach(q => fill(path + '|' + q, colImgCache.get(path + '|' + q)));
+    if (!todo.length) continue;
+    if (notReady || !path) {
+      document.querySelectorAll(`[data-col-round="${x.round.id}"] .col-q-img`).forEach(b => { b.innerHTML = '<span class="field-hint">' + (notReady ? '로그인한 뒤에 문제가 보여요.' : '시험지 파일이 없어요.') + '</span>'; });
+      continue;
+    }
+    try {
+      const buf = await window.KMMS.fetchBuf(path);
+      if (seq !== colImgSeq) return;
+      await window.RETEST.renderProblems(buf.slice(0), todo, (q, cv) => {
+        const url = cv ? cv.toDataURL('image/jpeg', 0.85) : '';
+        colImgCache.set(path + '|' + q, url);
+        fill(path + '|' + q, url);
+      });
+    } catch (e) {
+      console.warn('collect preview failed', e);
+      document.querySelectorAll(`[data-col-round="${x.round.id}"] .col-q-img`).forEach(b => { if (!b.querySelector('img')) b.innerHTML = `<span class="field-hint">문제를 불러오지 못했어요: ${escapeHtml(e.message || String(e))}</span>`; });
+    }
+  }
 }
 async function buildCollect() {
   const sid = document.getElementById('colStudent').value;
@@ -3550,6 +3612,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('colQList').addEventListener('click', e => {
     const sid = document.getElementById('colStudent').value;
     if (!sid) return;
+    if (e.target.closest('[data-col-build]')) { const bb = document.getElementById('colBuildBtn'); if (!bb.disabled) { bb.scrollIntoView({ block: 'center' }); buildCollect(); } return; }
     const all = e.target.closest('[data-col-all]'), chip = e.target.closest('[data-col-q]');
     if (all) {
       collectItemsFor(sid).filter(x => colUsable(x.round)).forEach(x => x.result.wrong.forEach(q => {
@@ -3560,8 +3623,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const k = colKey(sid, chip.dataset.colR, Number(chip.dataset.colQ));
       if (colExcluded.has(k)) colExcluded.delete(k); else colExcluded.add(k);
     } else return;
+    saveColExcluded();
     document.getElementById('colPrintWrap').innerHTML = '';
     updateCollectInfo();
+  });
+  document.getElementById('colQList').addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-col-q]')) { e.preventDefault(); e.target.closest('[data-col-q]').click(); }
   });
   const modeWrap = document.getElementById('colModeWrap');
   const paintMode = () => modeWrap.querySelectorAll('[data-col-mode]').forEach(b => b.classList.toggle('active', b.dataset.colMode === colMode));
