@@ -815,6 +815,20 @@
     return crop({ ...sp, align: false, mark: undefined, label: undefined, top: sp.headTop != null ? Math.max(0, sp.headTop) : sp.top });
   }
 
+  // 한 시험지에서 여러 문제를 한 번에 그림 (시험지는 한 번만 읽음). 못 찾은 번호는 null. 하나 그릴 때마다 onEach(번호, 캔버스)
+  async function renderProblems(paperBuf, nums, onEach) {
+    const pdf = await openPdf(paperBuf);
+    const spots = await scanProblems(pdf);
+    const crop = makeCropper(pdf);
+    const out = {};
+    for (const num of nums) {
+      const sp = spots[num];
+      out[num] = sp ? await crop({ ...sp, align: false, mark: undefined, label: undefined, top: sp.headTop != null ? Math.max(0, sp.headTop) : sp.top }) : null;
+      if (onEach) await onEach(num, out[num]);
+    }
+    return out;
+  }
+
   // 재시험지 PDF에 정답이 붙어 있는지 검사: 맨 뒤 빠른정답 표('quick') > 해설 쪽의 정답('explain') > 없음('none')
   async function checkAnswers(paperBuf) {
     const pdf = await openPdf(paperBuf);
@@ -831,5 +845,5 @@
     return Object.keys(await scanProblems(pdf)).map(Number).sort((a, b) => a - b);
   }
 
-  window.RETEST = { build, listProblemNumbers, describePaper, renderProblem, checkAnswers, loadPdfJs };
+  window.RETEST = { build, listProblemNumbers, describePaper, renderProblem, renderProblems, checkAnswers, loadPdfJs };
 })();
