@@ -2274,6 +2274,7 @@ document.addEventListener('click', e => {
   printRetestSet(b.dataset.rtPrint).finally(() => { b.disabled = false; });
 });
 
+const COLLECT_RETEST_NOTE = '<div class="field-hint">오답 모음 시험지라서, 틀린 문제를 원래 문제(본시험지)로 뽑았어요. (처음에 본시험지 문제로 나갔던 문항은 재시험지 문제로)</div>';
 /* ===== 채점 후 학생별 재시험지 자동 생성 ===== */
 let retestGenTimer = null, retestGenSeq = 0, retestGenUrl = '', retestGenLast = null;
 function todayText() { const d = new Date(); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; }
@@ -2282,8 +2283,8 @@ function scheduleRetestGen(round, student, wrong) {
   clearTimeout(retestGenTimer);
   retestGenSeq++;
   if (!wrong.length) { renderRetestGen('<div class="field-hint">오답을 체크하면 여기에 재시험지 PDF와 <b>출력</b> 버튼이 나와요.</div>'); return; }
-  if (!round.retestPath && mergeRetestOnlyInto(round)) { saveState(); renderRounds(); }
-  if (!round.retestPath) {
+  if (!round.collect && !round.retestPath && mergeRetestOnlyInto(round)) { saveState(); renderRounds(); }
+  if (!round.collect && !round.retestPath) {
     const can = window.KMMS && !window.KMMS.demo;
     renderRetestGen(`<div class="field-hint">이 회차는 재시험지가 아직 없어요. ${can ? `<button class="icon-btn" data-exam-upload="${round.id}" data-kind="retest">재시험지 올리기</button>` : ''}</div>`);
     return;
@@ -2295,13 +2296,13 @@ function scheduleRetestGen(round, student, wrong) {
   const seq = retestGenSeq;
   retestGenTimer = setTimeout(async () => {
     try {
-      const paperBuf = await window.KMMS.fetchBuf(round.retestPath);
-      const ansBuf = round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
-      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
+      const paperBuf = round.collect ? null : await window.KMMS.fetchBuf(round.retestPath);
+      const ansBuf = !round.collect && round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
+      const res = round.collect ? await buildCollectRetest(round, student, wrong) : await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
       if (seq !== retestGenSeq) return;
       if (retestGenUrl) URL.revokeObjectURL(retestGenUrl);
       retestGenUrl = URL.createObjectURL(res.blob);
-      const miss = retestSourceLine(round, student) + retestGradeWarn(round, student) + await retestContentWarn(round, paperBuf) + (res.missing && res.missing.length ? `<div class="field-hint" style="color:#c0392b;">재시험지에서 못 찾은 번호: ${res.missing.join(', ')}</div>` : '');
+      const miss = (round.collect ? COLLECT_RETEST_NOTE : retestSourceLine(round, student) + retestGradeWarn(round, student) + await retestContentWarn(round, paperBuf)) + (res.missing && res.missing.length ? `<div class="field-hint" style="color:#c0392b;">재시험지에서 못 찾은 번호: ${res.missing.join(', ')}</div>` : '');
       const noAns = res.answersFound && res.answersFound.length ? '' : '<div class="field-hint">재시험지 맨 뒤에서 정답 쪽을 찾지 못해 정답 페이지는 빠졌어요.</div>';
       retestGenLast = { res, student, round, key: cacheKey };
       { const hw = document.getElementById('retestGenWrap'); if (hw) hw._rtLast = retestGenLast; }
@@ -3428,28 +3429,14 @@ function colMissingText(round) {
   if (colMode === 'mix') return (!round.examPath && !round.retestPath) ? '본시험지·재시험지가 없어서' : '';
   return '재시험지가 없어서';
 }
-// 오답 모음에 모을 문항: 'first' 처음 시험에서 틀린 문항 전부 · 'still' 재시험을 보고도 또 틀린 문항만(재시험 탭에 찍은 '아직 틀림')
-let colSource = (() => { try { return localStorage.getItem('kmms_col_source') === 'still' ? 'still' : 'first'; } catch (e) { return 'first'; } })();
-// 'still'일 때 재시험 채점 기록이 없어서 빠진 회차들 (안내용)
-let colNoRetest = [];
 function collectItemsFor(studentId) {
   const fromRaw = document.getElementById('colFrom').value, toRaw = document.getElementById('colTo').value;
   const lo = fromRaw && toRaw && fromRaw > toRaw ? toRaw : fromRaw, hi = fromRaw && toRaw && fromRaw > toRaw ? fromRaw : toRaw;
   const wmap = weekStartMap();
-  const inRange = state.results.filter(r => r.studentId === studentId && r.wrong.length)
+  return state.results.filter(r => r.studentId === studentId && r.wrong.length)
     .map(r => ({ result: r, round: scopedRounds().find(x => x.id === r.roundId) }))
-    .filter(x => x.round && (!lo || !hi || (roundWeekDate(x.round, wmap) >= lo && roundWeekDate(x.round, wmap) <= hi)))
+    .filter(x => x.round && !x.round.collect && (!lo || !hi || (roundWeekDate(x.round, wmap) >= lo && roundWeekDate(x.round, wmap) <= hi)))
     .sort((x, y) => roundWeekDate(x.round, wmap).localeCompare(roundWeekDate(y.round, wmap)) || x.round.date.localeCompare(y.round.date));
-  colNoRetest = [];
-  if (colSource !== 'still') return inRange;
-  // 재시험에서도 틀린 문항만: 처음 틀린 문항 중 재시험 기록의 '아직 틀림'에 있는 번호만 남김 (채점 기록은 읽기만 함)
-  return inRange.map(x => {
-    const rt = (state.retests || []).find(t => t.studentId === studentId && t.roundId === x.round.id);
-    if (!rt) { colNoRetest.push(x); return null; }
-    const still = new Set((rt.stillWrong || []).map(Number));
-    const wrong = x.result.wrong.filter(q => still.has(Number(q)));
-    return wrong.length ? { ...x, result: { ...x.result, wrong } } : null;
-  }).filter(Boolean);
 }
 // 담당 선생님이 오답 모음에서 뺀 문항 — '학생id|회차id|번호' (처음엔 아무것도 안 뺌 = 전부 넣음).
 // 이 컴퓨터(브라우저)에 저장해 두어서 다른 학생·기간으로 갔다 오거나 새로고침해도 그대로 남음
@@ -3497,14 +3484,13 @@ function updateCollectInfo() {
   const total = ok.reduce((n, x) => n + new Set(x.result.wrong).size, 0);
   const picked = ok.reduce((n, x) => n + colPickedNums(sid, x).length, 0);
   btn.disabled = !picked;
-  const noRt = colSource === 'still' && colNoRetest.length ? `<br><span style="color:#c0392b;">재시험 채점 기록이 없어서 빠지는 회차: ${colNoRetest.map(x => escapeHtml(roundLabel(x.round))).join(', ')} (재시험 탭에서 채점하면 들어가요)</span>` : '';
-  info.innerHTML = (!sid ? '' : !items.length ? (colSource === 'still' ? '이 기간에는 재시험에서도 틀린 문항이 없어요.' : '이 기간에는 틀린 문항이 없어요.')
-    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 ${colSource === 'still' ? '재시험에서도 틀린' : '오답'} ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
-      + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '')) + (sid ? noRt : '');
+  info.innerHTML = !sid ? '' : !items.length ? '이 기간에는 틀린 문항이 없어요.'
+    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 오답 ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
+      + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '');
   // 문항별 넣기·빼기: 회차마다 틀린 문제를 그림으로 전부 펼쳐 보여 주고, 문제를 누르면 넣기↔빼기
   if (!qBox) return;
   if (!ok.length) { qBox.innerHTML = ''; qBox.dataset.sig = ''; colImgSeq++; return; }
-  const sig = sid + '|' + colMode + '|' + colSource + '|' + ok.map(x => x.round.id + ':' + x.result.wrong.join(',')).join(';');
+  const sig = sid + '|' + colMode + '|' + ok.map(x => x.round.id + ':' + x.result.wrong.join(',')).join(';');
   if (qBox.dataset.sig !== sig) {
     qBox.dataset.sig = sig;
     qBox.innerHTML = `<div class="col-q-head"><span class="field-hint">문제를 누르면 넣기·빼기가 바뀌어요. <b class="col-q-total"></b></span>
@@ -3592,12 +3578,12 @@ async function buildCollect() {
       const paperBuf = useRetest ? await window.KMMS.fetchBuf(round.retestPath) : null;
       const ansBuf = useRetest && round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
       const mainBuf = useMain ? await window.KMMS.fetchBuf(round.examPath) : null;
-      sources.push({ paperBuf: paperBuf ? paperBuf.slice(0) : null, mainBuf: mainBuf ? mainBuf.slice(0) : null, ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: colPickedNums(sid, items[i]), label: roundLabel(round) });
+      sources.push({ paperBuf: paperBuf ? paperBuf.slice(0) : null, mainBuf: mainBuf ? mainBuf.slice(0) : null, ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: colPickedNums(sid, items[i]), label: roundLabel(round), roundId: round.id });
     }
     const first = roundLabel(items[0].round), last = roundLabel(items[items.length - 1].round);
     const res = await window.RETEST.build({
       sources, studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, items[0].round),
-      title: `${student.grade || items[0].round.grade || ''} ${colSource === 'still' ? '재시험 오답 모음' : '오답 모음'}${colMode === 'retest' ? '' : colMode === 'main' ? '(원래 문제)' : '(원래·유사 섞음)'} · ${first === last ? first : first + ' ~ ' + last}`.trim(),
+      title: `${student.grade || items[0].round.grade || ''} 오답 모음${colMode === 'retest' ? '' : colMode === 'main' ? '(원래 문제)' : '(원래·유사 섞음)'} · ${first === last ? first : first + ' ~ ' + last}`.trim(),
       onProgress: (i, n) => { wrap.innerHTML = `<span class="field-hint">문제를 뽑는 중… (${i + 1}/${n})</span>`; },
     });
     if (seq !== colSeq) return;
@@ -3606,13 +3592,91 @@ async function buildCollect() {
     const miss = res.missing && res.missing.length ? ` <span class="field-hint" style="color:#c0392b;">못 찾은 번호: ${res.missing.join(', ')}</span>` : '';
     const html = `<button type="button" class="btn" data-rt-print="all">오답 모음 출력</button>${res.answerPages ? ' <button type="button" class="btn ghost" data-rt-print="ans">빠른정답만</button>' : ''} <a class="btn ghost" href="${colUrl}" download="오답모음_${escapeHtml(student.name)}${colMode === 'retest' ? '' : '_' + COL_MODE_TEXT[colMode]}.pdf">PDF 저장</a> <span class="field-hint rt-status">${res.found.length}문항 · 문제 ${res.problemPages}쪽${res.answerPages ? ' + 빠른정답 1장' : ''}</span>${miss}`;
     wrap._rtLast = { res, student, round: null, key: 'collect|' + sid + '|' + seq };
-    wrap.innerHTML = html;
+    wrap.innerHTML = html + '<div class="field-hint col-reg" style="flex-basis:100%;">이번 주 시험지로 등록하는 중…</div>';
+    // 만든 오답 모음을 이 학생의 이번 주 캐치유 시험지(개별)로 등록 → 채점 입력에서 맞음/틀림을 찍고, 거기서 틀린 문제의 재시험지는 원래 문제로 나옴
+    const reg = await registerCollectRound(student, sources, res, first, last).catch(e => { console.warn('collect register failed', e); return { error: e.message || String(e) }; });
+    const regEl = wrap.querySelector('.col-reg');
+    if (regEl) regEl.innerHTML = reg && reg.round
+      ? `✓ <b>${escapeHtml(student.name)}</b> 학생의 <b>${escapeHtml(roundLabel(reg.round))}</b> 시험지로 ${reg.updated ? '다시 ' : ''}등록했어요 (${reg.round.total}문항). 채점 입력에서 ${escapeHtml(reg.round.grade)} · ${escapeHtml(roundWeekLabel(reg.round))}를 고르면 나와요.`
+      : `<span style="color:#c0392b;">이번 주 시험지로 등록하지 못했어요: ${escapeHtml((reg && reg.error) || '')}</span>`;
   } catch (e) {
     console.warn('collect failed', e);
     wrap.innerHTML = `<span class="field-hint">만들지 못했어요: ${escapeHtml(e.message || String(e))}</span>`;
   } finally { btn.disabled = false; updateCollectInfo(); }
 }
 let colUrl = '';
+// 오답 모음 시험지 등록: 학생 · 이번 주 주차마다 한 장. 아직 채점 전이면 그 시험지를 새 내용으로 바꾸고, 이미 채점했으면 채점 기록은 그대로 두고 새 회차(2회, 3회…)로 만듦
+// round.collect[새 번호 - 1] = { r: 원래 회차 id, q: 원래 번호, k: 'retest'(재시험지 문제) | 'main'(본시험지 문제) }
+async function registerCollectRound(student, sources, res, first, last) {
+  const items = (res.items || []).map(it => ({ r: sources[it.src].roundId, q: Number(it.n), k: it.kind || 'retest' }));
+  if (!items.length) throw new Error('문항이 없어요');
+  const date = toISODate(new Date()), week = currentWeekLabel(), year = date.slice(0, 4);
+  const grade = student.examGrade || student.grade || (state.rounds.find(r => r.id === items[0].r) || {}).grade || '';
+  const mine = state.rounds.filter(r => r.collect && r.studentId === student.id && roundWeekLabel(r) === week && (r.date || '').slice(0, 4) === year);
+  let round = mine.find(r => !state.results.some(x => x.roundId === r.id));
+  const updated = !!round;
+  // 문항별 유형·난이도·역량·학기: 원래 회차의 그 번호 값을 새 번호로 옮겨 옴 (보고서 분석이 그대로 되게)
+  const types = [], difficulty = {}, competency = {}, terms = {};
+  items.forEach((it, i) => {
+    const src = state.rounds.find(r => r.id === it.r), nq = i + 1;
+    if (!src) return;
+    const t = typeForQuestion(src, it.q);
+    const name = t ? t.name : '오답 모음';
+    let tt = types.find(x => x.name === name);
+    if (!tt) { tt = { ...(t ? { ...t } : { name }), questions: [] }; delete tt.idx; types.push(tt); }
+    tt.questions.push(nq);
+    const pick = m => m && (m[it.q] ?? m[String(it.q)]);
+    if (pick(src.difficulty) != null) difficulty[nq] = pick(src.difficulty);
+    if (pick(src.competency) != null) competency[nq] = pick(src.competency);
+    if (pick(src.terms) != null) terms[nq] = pick(src.terms);
+  });
+  const fields = {
+    date, grade, total: items.length, types, week, individual: true, studentId: student.id, collect: items,
+    title: `${student.name} 오답 모음 (${first === last ? first : first + '~' + last})`,
+    difficulty: Object.keys(difficulty).length ? difficulty : undefined, competency: Object.keys(competency).length ? competency : undefined, terms: Object.keys(terms).length ? terms : undefined,
+    mainInfoTried: 'collect', diffRepairTried: 'collect',   // 자동 유형 분석·난이도 다시 읽기는 하지 않음 (원래 회차 값을 그대로 씀)
+  };
+  if (round) Object.assign(round, fields);
+  else {
+    round = { id: uid(), ...fields };
+    if (mine.length) round.session = mine.length + 1;
+    state.rounds.push(round);
+  }
+  saveState();
+  // 시험지 파일(PDF)도 서버에 올려 둠 — 채점 입력·시험지 탭에서 볼 수 있게
+  const dataUrl = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(res.blob); });
+  const up = await window.KMMS.uploadExam(round, { name: `오답모음_${student.name}_${week}.pdf`, dataUrl });
+  round.mainInfoTried = round.examPath || 'collect'; round.diffRepairTried = round.examPath || 'collect';
+  saveState();
+  try { renderRounds(); populateSelects(); } catch (e) {}
+  if (!up) throw new Error('시험지 파일을 올리지 못했어요 (회차는 만들어졌어요)');
+  return { round, updated };
+}
+// 오답 모음 시험지에서 틀린 문제로 재시험지 만들기: 처음 나간 문제가 재시험지(유사) 문제였으면 원래 문제(본시험지)로, 본시험지 문제였으면 재시험지 문제로
+// 원래 번호 순서를 지키면서 같은 회차·같은 종류가 이어지는 문항끼리 한 묶음으로
+async function buildCollectRetest(round, student, wrong) {
+  const groups = [];
+  [...wrong].map(Number).sort((a, b) => a - b).forEach(n => {
+    const it = round.collect[n - 1];
+    if (!it) return;
+    const src = state.rounds.find(r => r.id === it.r);
+    if (!src) return;
+    const want = it.k === 'main' ? 'retest' : 'main';
+    const kind = want === 'main' ? (src.examPath ? 'main' : src.retestPath ? 'retest' : '') : (src.retestPath ? 'retest' : src.examPath ? 'main' : '');
+    if (!kind) return;
+    const last = groups[groups.length - 1];
+    if (last && last.src.id === src.id && last.kind === kind && last.nums[last.nums.length - 1] < it.q) last.nums.push(it.q);
+    else groups.push({ src, kind, nums: [it.q] });
+  });
+  if (!groups.length) throw new Error('원래 시험지 파일을 찾지 못했어요.');
+  const sources = [];
+  for (const g of groups) {
+    const buf = await window.KMMS.fetchBuf(g.kind === 'main' ? g.src.examPath : g.src.retestPath);
+    const ans = g.kind === 'retest' && g.src.retestAnsPath ? await window.KMMS.fetchBuf(g.src.retestAnsPath) : null;
+    sources.push({ paperBuf: g.kind === 'retest' ? buf.slice(0) : null, mainBuf: g.kind === 'main' ? buf.slice(0) : null, ansBuf: ans ? ans.slice(0) : null, nums: g.nums, label: roundLabel(g.src) });
+  }
+  return window.RETEST.build({ sources, title: `${round.grade || ''} ${roundLabel(round)} 오답 모음 재시험`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
+}
 document.addEventListener('DOMContentLoaded', () => {
   const s = document.getElementById('colStudent');
   if (!s) return;
@@ -3644,24 +3708,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('colQList').addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-col-q]')) { e.preventDefault(); e.target.closest('[data-col-q]').click(); }
-  });
-  const srcWrap = document.getElementById('colSourceWrap');
-  const paintSrc = () => srcWrap.querySelectorAll('[data-col-src]').forEach(b => b.classList.toggle('active', b.dataset.colSrc === colSource));
-  paintSrc();
-  srcWrap.addEventListener('click', e => {
-    const b = e.target.closest('[data-col-src]');
-    if (!b || b.dataset.colSrc === colSource) return;
-    colSource = b.dataset.colSrc;
-    try { localStorage.setItem('kmms_col_source', colSource); } catch (err) {}
-    // 재시험(유사 문제)을 보고도 틀린 문항은 원래 문제(본시험지)로 다시 풀게 하는 게 기본 — 출력할 문제를 본시험지로 바꿔 둠 (바꿀 수 있음)
-    if (colSource === 'still' && colMode === 'retest') {
-      colMode = 'main';
-      try { localStorage.setItem('kmms_col_mode', colMode); } catch (err) {}
-      document.getElementById('colModeWrap').querySelectorAll('[data-col-mode]').forEach(x => x.classList.toggle('active', x.dataset.colMode === colMode));
-    }
-    paintSrc();
-    document.getElementById('colPrintWrap').innerHTML = '';
-    updateCollectInfo();
   });
   const modeWrap = document.getElementById('colModeWrap');
   const paintMode = () => modeWrap.querySelectorAll('[data-col-mode]').forEach(b => b.classList.toggle('active', b.dataset.colMode === colMode));
@@ -3815,8 +3861,8 @@ function renderRetestTabPdf() {
   const wrong = result ? [...result.wrong].sort((x, y) => x - y) : [];
   if (!wrong.length) { wrap.innerHTML = ''; return; }
   const can = window.KMMS && !window.KMMS.demo;
-  if (!round.retestPath && mergeRetestOnlyInto(round)) { saveState(); renderRounds(); }
-  if (!round.retestPath) {
+  if (!round.collect && !round.retestPath && mergeRetestOnlyInto(round)) { saveState(); renderRounds(); }
+  if (!round.collect && !round.retestPath) {
     wrap.innerHTML = `<span class="field-hint">이 회차는 재시험지가 없어요. ${can ? `<button type="button" class="icon-btn" data-exam-upload="${round.id}" data-kind="retest">재시험지 올리기</button>` : ''}</span>`;
     return;
   }
@@ -3826,13 +3872,13 @@ function renderRetestTabPdf() {
   wrap.innerHTML = '<span class="field-hint">재시험지를 만드는 중…</span>';
   rtTabTimer = setTimeout(async () => {
     try {
-      const paperBuf = await window.KMMS.fetchBuf(round.retestPath);
-      const ansBuf = round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
-      const res = await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
+      const paperBuf = round.collect ? null : await window.KMMS.fetchBuf(round.retestPath);
+      const ansBuf = !round.collect && round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
+      const res = round.collect ? await buildCollectRetest(round, student, wrong) : await window.RETEST.build({ paperBuf: paperBuf.slice(0), ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: wrong, title: `${round.grade || ''} ${roundLabel(round)}`.trim(), studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, round) });
       if (seq !== rtTabSeq) return;
       if (rtTabUrl) URL.revokeObjectURL(rtTabUrl);
       rtTabUrl = URL.createObjectURL(res.blob);
-      const miss = (res.missing && res.missing.length ? ` <span class="field-hint" style="color:#c0392b;">못 찾은 번호: ${res.missing.join(', ')}</span>` : '') + `<div style="flex-basis:100%">${retestSourceLine(round, student)}${retestGradeWarn(round, student)}${await retestContentWarn(round, paperBuf)}</div>`;
+      const miss = (res.missing && res.missing.length ? ` <span class="field-hint" style="color:#c0392b;">못 찾은 번호: ${res.missing.join(', ')}</span>` : '') + `<div style="flex-basis:100%">${round.collect ? COLLECT_RETEST_NOTE : retestSourceLine(round, student) + retestGradeWarn(round, student) + await retestContentWarn(round, paperBuf)}</div>`;
       const html = `<button type="button" class="btn" data-rt-print="all">재시험지 출력</button>${res.answerPages ? ' <button type="button" class="btn ghost" data-rt-print="ans">빠른정답만</button>' : ''} <a class="btn ghost" href="${rtTabUrl}" download="재시험_${escapeHtml(student.name)}_${roundLabel(round)}.pdf">PDF 저장</a> <span class="field-hint rt-status">A4 · 문제 ${res.problemPages}쪽 먼저, 이어서 빠른정답 ${res.answerPages}장</span>${miss}<div style="flex-basis:100%">${AUTOPRINT_HINT}</div>`;
       retestGenLast = { res, student, round, key, tabHtml: html };
       wrap._rtLast = retestGenLast;
