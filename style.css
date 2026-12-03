@@ -755,3 +755,17 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 .rrc-item { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px; cursor: pointer; background: var(--surface-card); }
 .rrc-item input { margin: 0; cursor: pointer; }
 .rrc-item.off { opacity: 0.45; text-decoration: line-through; }
+
+/* 오답 모음: 문항별 넣기·빼기 */
+.col-qlist { margin-top: 8px; }
+.col-q-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.col-q-head .field-hint { margin-right: 6px; }
+.btn.btn-sm { padding: 3px 10px; font-size: 12px; }
+.col-q-round { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; border-top: 1px dashed var(--border); }
+.col-q-rlabel { min-width: 96px; font-size: 13px; font-weight: 600; }
+.col-q-rlabel small { display: block; font-weight: 400; font-size: 11px; opacity: .7; }
+.col-q-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; }
+.col-q { border: 1px solid var(--border); background: transparent; color: inherit; opacity: .5; text-decoration: line-through; border-radius: 7px; padding: 4px 9px; font: inherit; font-size: 13px; cursor: pointer; line-height: 1.2; text-align: left; }
+.col-q small { display: block; font-size: 10px; opacity: .7; text-decoration: none; }
+.col-q.on { opacity: 1; text-decoration: none; border-color: var(--accent, #c8102e); background: var(--accent-fill, rgba(200,16,46,.08)); font-weight: 600; }
+@media (max-width: 600px) { .col-q-round { flex-direction: column; gap: 4px; } }
