@@ -539,7 +539,7 @@
   async function collectSource(src, startNo) {
     const nums = Array.from(new Set((src.nums || []).map(Number))).filter(n => n > 0).sort((a, b) => a - b);
     const streams = [];
-    const mk = async (paperBuf, ansBuf) => {
+    const mk = async (paperBuf, ansBuf, kind) => {
       const paper = await openPdf(paperBuf);
       const spots = await scanProblems(paper);
       // 빠른정답: 따로 올린 빠른정답 PDF(예전 방식)가 있으면 그것을, 없으면 시험지 PDF 맨 뒤의 정답 쪽에서 같은 번호의 정답 칸만 잘라 둠
@@ -552,10 +552,10 @@
           if (!Object.keys(aspots).length) aspots = await scanExplanations(paper);   // 빠른정답 표가 없으면 해설 쪽의 "정답"에서 따옴
         }
       } catch (e) { console.warn('빠른정답을 읽지 못했어요', e && (e.stack || e.message || String(e))); aspots = {}; }
-      streams.push({ spots, crop: makeCropper(paper), aspots, acrop: makeCropper(ans, ANS_ZOOM) });
+      streams.push({ kind, spots, crop: makeCropper(paper), aspots, acrop: makeCropper(ans, ANS_ZOOM) });
     };
-    if (src.mainBuf) await mk(src.mainBuf, null);
-    if (src.paperBuf) await mk(src.paperBuf, src.ansBuf);
+    if (src.mainBuf) await mk(src.mainBuf, null, 'main');
+    if (src.paperBuf) await mk(src.paperBuf, src.ansBuf, 'retest');
     const seq = [];
     // 본시험지·재시험지가 둘 다 있으면(섞기) 문항마다 둘 중 하나를 무작위로 골라 한 문제씩만 넣음
     nums.forEach(n => {
@@ -574,7 +574,8 @@
     }
     const found = seq.map(x => x.n);
     const missing = nums.filter(n => !streams.some(st => st.spots[n]));
-    return { crops, acs, found, missing };
+    // used: 새 번호 순서대로 원래 번호와, 본시험지('main')·재시험지('retest') 중 어디서 뽑았는지
+    return { crops, acs, found, missing, used: seq.map(x => ({ n: x.n, kind: x.st.kind })) };
   }
 
   /**
@@ -587,7 +588,7 @@
     if (!sources.some(s => (s.nums || []).length)) throw new Error('틀린 번호가 없어요.');
     await ensureFont();
     const logo = await loadLogo();
-    const crops = [], acs = [], found = [], missing = [];
+    const crops = [], acs = [], found = [], missing = [], items = [];
     for (let si = 0; si < sources.length; si++) {
       const src = sources[si];
       if (!(src.nums || []).length) continue;
@@ -595,7 +596,7 @@
       let r;
       try { r = await collectSource(src, crops.length); }
       catch (e) { if (sources.length === 1) throw e; missing.push(...(src.nums || []).map(n => `${src.label || ''} ${n}번`.trim())); continue; }
-      crops.push(...r.crops); acs.push(...r.acs); found.push(...r.found);
+      crops.push(...r.crops); acs.push(...r.acs); found.push(...r.found); items.push(...r.used.map(u => ({ ...u, src: si })));
       missing.push(...r.missing.map(n => (src.label ? `${src.label} ${n}번` : n)));
     }
     if (!crops.length) throw new Error('재시험지에서 해당 번호의 문제를 찾지 못했어요. 재시험지 PDF가 맞는지 확인해주세요.');
@@ -737,7 +738,7 @@
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
     pages.forEach((cv, i) => { if (i) pdf.addPage(); pdf.addImage(cv.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 210, 297); });
-    return { blob: pdf.output('blob'), pageCount: pages.length, problemPages: totalProblemPages, answerPages: hasAns ? 1 : 0, found, missing, answersFound, previews: pages };
+    return { blob: pdf.output('blob'), pageCount: pages.length, problemPages: totalProblemPages, answerPages: hasAns ? 1 : 0, found, missing, answersFound, previews: pages, items };
   }
 
   // PDF 글자 조각들을 한 줄 글로 이음. 조각 사이에 공백을 무조건 넣으면 "함 수 의 증 가"처럼 글자마다 띄어지므로,
