@@ -484,6 +484,11 @@
         <select id="colFrom"></select><span class="field-hint">부터</span>
         <select id="colTo"></select><span class="field-hint">까지</span>
       </div>
+      <div class="col-mode" id="colSourceWrap">
+        <span class="field-hint">모을 문항</span>
+        <button type="button" class="seg-btn active" data-col-src="first">처음 틀린 문항<small>시험에서 틀린 것 전부</small></button>
+        <button type="button" class="seg-btn" data-col-src="still">재시험에서도 틀린 문항<small>재시험 탭에 '아직 틀림'으로 찍은 것</small></button>
+      </div>
       <div class="col-mode" id="colModeWrap">
         <span class="field-hint">출력할 문제</span>
         <button type="button" class="seg-btn active" data-col-mode="retest">재시험지<small>유사 문제</small></button>
@@ -595,7 +600,7 @@
 <script>
 KMMSStore.boot([
   'retest.js?v=24',
-  'app.js?v=286',
+  'app.js?v=287',
   'textbook.js?v=18',
   'roster-import.js?v=3',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
