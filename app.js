@@ -3428,28 +3428,14 @@ function colMissingText(round) {
   if (colMode === 'mix') return (!round.examPath && !round.retestPath) ? '본시험지·재시험지가 없어서' : '';
   return '재시험지가 없어서';
 }
-// 오답 모음에 모을 문항: 'first' 처음 시험에서 틀린 문항 전부 · 'still' 재시험을 보고도 또 틀린 문항만(재시험 탭에 찍은 '아직 틀림')
-let colSource = (() => { try { return localStorage.getItem('kmms_col_source') === 'still' ? 'still' : 'first'; } catch (e) { return 'first'; } })();
-// 'still'일 때 재시험 채점 기록이 없어서 빠진 회차들 (안내용)
-let colNoRetest = [];
 function collectItemsFor(studentId) {
   const fromRaw = document.getElementById('colFrom').value, toRaw = document.getElementById('colTo').value;
   const lo = fromRaw && toRaw && fromRaw > toRaw ? toRaw : fromRaw, hi = fromRaw && toRaw && fromRaw > toRaw ? fromRaw : toRaw;
   const wmap = weekStartMap();
-  const inRange = state.results.filter(r => r.studentId === studentId && r.wrong.length)
+  return state.results.filter(r => r.studentId === studentId && r.wrong.length)
     .map(r => ({ result: r, round: scopedRounds().find(x => x.id === r.roundId) }))
     .filter(x => x.round && (!lo || !hi || (roundWeekDate(x.round, wmap) >= lo && roundWeekDate(x.round, wmap) <= hi)))
     .sort((x, y) => roundWeekDate(x.round, wmap).localeCompare(roundWeekDate(y.round, wmap)) || x.round.date.localeCompare(y.round.date));
-  colNoRetest = [];
-  if (colSource !== 'still') return inRange;
-  // 재시험에서도 틀린 문항만: 처음 틀린 문항 중 재시험 기록의 '아직 틀림'에 있는 번호만 남김 (채점 기록은 읽기만 함)
-  return inRange.map(x => {
-    const rt = (state.retests || []).find(t => t.studentId === studentId && t.roundId === x.round.id);
-    if (!rt) { colNoRetest.push(x); return null; }
-    const still = new Set((rt.stillWrong || []).map(Number));
-    const wrong = x.result.wrong.filter(q => still.has(Number(q)));
-    return wrong.length ? { ...x, result: { ...x.result, wrong } } : null;
-  }).filter(Boolean);
 }
 // 담당 선생님이 오답 모음에서 뺀 문항 — '학생id|회차id|번호' (처음엔 아무것도 안 뺌 = 전부 넣음).
 // 이 컴퓨터(브라우저)에 저장해 두어서 다른 학생·기간으로 갔다 오거나 새로고침해도 그대로 남음
@@ -3497,14 +3483,13 @@ function updateCollectInfo() {
   const total = ok.reduce((n, x) => n + new Set(x.result.wrong).size, 0);
   const picked = ok.reduce((n, x) => n + colPickedNums(sid, x).length, 0);
   btn.disabled = !picked;
-  const noRt = colSource === 'still' && colNoRetest.length ? `<br><span style="color:#c0392b;">재시험 채점 기록이 없어서 빠지는 회차: ${colNoRetest.map(x => escapeHtml(roundLabel(x.round))).join(', ')} (재시험 탭에서 채점하면 들어가요)</span>` : '';
-  info.innerHTML = (!sid ? '' : !items.length ? (colSource === 'still' ? '이 기간에는 재시험에서도 틀린 문항이 없어요.' : '이 기간에는 틀린 문항이 없어요.')
-    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 ${colSource === 'still' ? '재시험에서도 틀린' : '오답'} ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
-      + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '')) + (sid ? noRt : '');
+  info.innerHTML = !sid ? '' : !items.length ? '이 기간에는 틀린 문항이 없어요.'
+    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 오답 ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
+      + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '');
   // 문항별 넣기·빼기: 회차마다 틀린 문제를 그림으로 전부 펼쳐 보여 주고, 문제를 누르면 넣기↔빼기
   if (!qBox) return;
   if (!ok.length) { qBox.innerHTML = ''; qBox.dataset.sig = ''; colImgSeq++; return; }
-  const sig = sid + '|' + colMode + '|' + colSource + '|' + ok.map(x => x.round.id + ':' + x.result.wrong.join(',')).join(';');
+  const sig = sid + '|' + colMode + '|' + ok.map(x => x.round.id + ':' + x.result.wrong.join(',')).join(';');
   if (qBox.dataset.sig !== sig) {
     qBox.dataset.sig = sig;
     qBox.innerHTML = `<div class="col-q-head"><span class="field-hint">문제를 누르면 넣기·빼기가 바뀌어요. <b class="col-q-total"></b></span>
@@ -3597,7 +3582,7 @@ async function buildCollect() {
     const first = roundLabel(items[0].round), last = roundLabel(items[items.length - 1].round);
     const res = await window.RETEST.build({
       sources, studentName: student.name, dateText: todayText(), workLines: retestWorkLines(student, items[0].round),
-      title: `${student.grade || items[0].round.grade || ''} ${colSource === 'still' ? '재시험 오답 모음' : '오답 모음'}${colMode === 'retest' ? '' : colMode === 'main' ? '(원래 문제)' : '(원래·유사 섞음)'} · ${first === last ? first : first + ' ~ ' + last}`.trim(),
+      title: `${student.grade || items[0].round.grade || ''} 오답 모음${colMode === 'retest' ? '' : colMode === 'main' ? '(원래 문제)' : '(원래·유사 섞음)'} · ${first === last ? first : first + ' ~ ' + last}`.trim(),
       onProgress: (i, n) => { wrap.innerHTML = `<span class="field-hint">문제를 뽑는 중… (${i + 1}/${n})</span>`; },
     });
     if (seq !== colSeq) return;
@@ -3644,24 +3629,6 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('colQList').addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-col-q]')) { e.preventDefault(); e.target.closest('[data-col-q]').click(); }
-  });
-  const srcWrap = document.getElementById('colSourceWrap');
-  const paintSrc = () => srcWrap.querySelectorAll('[data-col-src]').forEach(b => b.classList.toggle('active', b.dataset.colSrc === colSource));
-  paintSrc();
-  srcWrap.addEventListener('click', e => {
-    const b = e.target.closest('[data-col-src]');
-    if (!b || b.dataset.colSrc === colSource) return;
-    colSource = b.dataset.colSrc;
-    try { localStorage.setItem('kmms_col_source', colSource); } catch (err) {}
-    // 재시험(유사 문제)을 보고도 틀린 문항은 원래 문제(본시험지)로 다시 풀게 하는 게 기본 — 출력할 문제를 본시험지로 바꿔 둠 (바꿀 수 있음)
-    if (colSource === 'still' && colMode === 'retest') {
-      colMode = 'main';
-      try { localStorage.setItem('kmms_col_mode', colMode); } catch (err) {}
-      document.getElementById('colModeWrap').querySelectorAll('[data-col-mode]').forEach(x => x.classList.toggle('active', x.dataset.colMode === colMode));
-    }
-    paintSrc();
-    document.getElementById('colPrintWrap').innerHTML = '';
-    updateCollectInfo();
   });
   const modeWrap = document.getElementById('colModeWrap');
   const paintMode = () => modeWrap.querySelectorAll('[data-col-mode]').forEach(b => b.classList.toggle('active', b.dataset.colMode === colMode));
