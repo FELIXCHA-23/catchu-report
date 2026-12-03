@@ -3437,6 +3437,11 @@ function collectItemsFor(studentId) {
     .filter(x => x.round && (!lo || !hi || (roundWeekDate(x.round, wmap) >= lo && roundWeekDate(x.round, wmap) <= hi)))
     .sort((x, y) => roundWeekDate(x.round, wmap).localeCompare(roundWeekDate(y.round, wmap)) || x.round.date.localeCompare(y.round.date));
 }
+// 담당 선생님이 오답 모음에서 뺀 문항 — '학생id|회차id|번호' (처음엔 아무것도 안 뺌 = 전부 넣음). 다른 학생·기간으로 갔다 와도 유지
+const colExcluded = new Set();
+const colKey = (sid, roundId, q) => sid + '|' + roundId + '|' + q;
+// 이 회차에서 실제로 오답 모음에 넣을 번호 (선생님이 뺀 번호 제외, 겹치는 번호 정리)
+function colPickedNums(sid, x) { return [...new Set(x.result.wrong)].filter(q => !colExcluded.has(colKey(sid, x.round.id, q))); }
 let colTeacherPick = '';   // 오답 모음 탭에서 고른 담당 선생님 (비어 있으면 처음 열 때 로그인한 선생님으로 자동 지정)
 function populateCollectCard() {
   const sSel = document.getElementById('colStudent'), fSel = document.getElementById('colFrom'), tSel = document.getElementById('colTo');
@@ -3463,16 +3468,33 @@ function populateCollectCard() {
   updateCollectInfo();
 }
 function updateCollectInfo() {
-  const info = document.getElementById('colInfo'), btn = document.getElementById('colBuildBtn');
+  const info = document.getElementById('colInfo'), btn = document.getElementById('colBuildBtn'), qBox = document.getElementById('colQList');
   if (!info) return;
   const sid = document.getElementById('colStudent').value;
   const items = sid ? collectItemsFor(sid) : [];
   const ok = items.filter(x => colUsable(x.round)), no = items.filter(x => !colUsable(x.round));
-  const total = ok.reduce((n, x) => n + x.result.wrong.length, 0);
-  btn.disabled = !ok.length;
+  const total = ok.reduce((n, x) => n + new Set(x.result.wrong).size, 0);
+  const picked = ok.reduce((n, x) => n + colPickedNums(sid, x).length, 0);
+  btn.disabled = !picked;
   info.innerHTML = !sid ? '' : !items.length ? '이 기간에는 틀린 문항이 없어요.'
-    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차에서 오답 <b>${total}문항</b>${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}을 모아요: ${ok.map(x => `${escapeHtml(roundLabel(x.round))}(${x.result.wrong.length})${colMode === 'mix' && !(x.round.examPath && x.round.retestPath) ? '<span style="color:#c0392b;">' + (x.round.examPath ? '·재시험지 없음' : '·본시험지 없음') + '</span>' : ''}`).join(' · ') || '-'}`
+    : `${COL_MODE_TEXT[colMode]}가 있는 ${ok.length}개 회차의 오답 ${total}문항 중 <b>${picked}문항</b>을 모아요${colMode === 'mix' ? '(문항마다 본시험지·재시험지 중 무작위로 하나)' : ''}.`
       + (no.length ? `<br><span style="color:#c0392b;">${colMissingText(no[0].round) || '파일이 없어서'} 빠지는 회차: ${no.map(x => escapeHtml(roundLabel(x.round))).join(', ')}</span>` : '');
+  // 문항별 넣기·빼기: 회차마다 틀린 번호를 버튼으로 보여 주고, 누르면 넣기↔빼기
+  if (!qBox) return;
+  if (!ok.length) { qBox.innerHTML = ''; return; }
+  qBox.innerHTML = `<div class="col-q-head"><span class="field-hint">문항을 누르면 넣기·빼기가 바뀌어요. <b>${picked}</b> / ${total}문항 넣음</span>
+      <button type="button" class="btn ghost btn-sm" data-col-all="1">전부 넣기</button> <button type="button" class="btn ghost btn-sm" data-col-all="0">전부 빼기</button></div>`
+    + ok.map(x => {
+      const nums = [...new Set(x.result.wrong)].sort((a, b) => a - b);
+      const inCnt = colPickedNums(sid, x).length;
+      return `<div class="col-q-round"><div class="col-q-rlabel">${escapeHtml(roundLabel(x.round))}<small>${shortDate(x.round.date)} · ${inCnt}/${nums.length}</small>
+          ${colMode === 'mix' && !(x.round.examPath && x.round.retestPath) ? '<small style="color:#c0392b;">' + (x.round.examPath ? '재시험지 없음' : '본시험지 없음') + '</small>' : ''}</div>
+        <div class="col-q-chips">${nums.map(q => {
+          const on = !colExcluded.has(colKey(sid, x.round.id, q));
+          const t = typeForQuestion(x.round, q);
+          return `<button type="button" class="col-q${on ? ' on' : ''}" data-col-r="${x.round.id}" data-col-q="${q}" title="${t ? escapeHtml(t.name) + ' · ' : ''}${on ? '넣음 — 누르면 빼요' : '뺌 — 누르면 넣어요'}">${on ? '✓ ' : ''}${q}번${t ? `<small>${escapeHtml(t.name.length > 10 ? t.name.slice(0, 10) + '…' : t.name)}</small>` : ''}</button>`;
+        }).join('')}</div></div>`;
+    }).join('');
 }
 async function buildCollect() {
   const sid = document.getElementById('colStudent').value;
@@ -3480,7 +3502,7 @@ async function buildCollect() {
   const wrap = document.getElementById('colPrintWrap'), btn = document.getElementById('colBuildBtn');
   if (!student) return;
   if (!(window.KMMS && window.KMMS.ready && window.RETEST)) { wrap.innerHTML = '<span class="field-hint">로그인한 뒤에 만들 수 있어요.</span>'; return; }
-  const items = collectItemsFor(sid).filter(x => colUsable(x.round));
+  const items = collectItemsFor(sid).filter(x => colUsable(x.round) && colPickedNums(sid, x).length);   // 선생님이 문항을 전부 뺀 회차는 통째로 빠짐
   if (!items.length) return;
   const seq = ++colSeq;
   btn.disabled = true;
@@ -3493,7 +3515,7 @@ async function buildCollect() {
       const paperBuf = useRetest ? await window.KMMS.fetchBuf(round.retestPath) : null;
       const ansBuf = useRetest && round.retestAnsPath ? await window.KMMS.fetchBuf(round.retestAnsPath) : null;
       const mainBuf = useMain ? await window.KMMS.fetchBuf(round.examPath) : null;
-      sources.push({ paperBuf: paperBuf ? paperBuf.slice(0) : null, mainBuf: mainBuf ? mainBuf.slice(0) : null, ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: result.wrong.slice(), label: roundLabel(round) });
+      sources.push({ paperBuf: paperBuf ? paperBuf.slice(0) : null, mainBuf: mainBuf ? mainBuf.slice(0) : null, ansBuf: ansBuf ? ansBuf.slice(0) : null, nums: colPickedNums(sid, items[i]), label: roundLabel(round) });
     }
     const first = roundLabel(items[0].round), last = roundLabel(items[items.length - 1].round);
     const res = await window.RETEST.build({
@@ -3525,6 +3547,22 @@ document.addEventListener('DOMContentLoaded', () => {
   s.addEventListener('change', () => { document.getElementById('colFrom').value = ''; document.getElementById('colTo').value = ''; document.getElementById('colPrintWrap').innerHTML = ''; populateCollectCard(); });
   ['colFrom', 'colTo'].forEach(id => document.getElementById(id).addEventListener('change', () => { document.getElementById('colPrintWrap').innerHTML = ''; updateCollectInfo(); }));
   document.getElementById('colBuildBtn').addEventListener('click', buildCollect);
+  document.getElementById('colQList').addEventListener('click', e => {
+    const sid = document.getElementById('colStudent').value;
+    if (!sid) return;
+    const all = e.target.closest('[data-col-all]'), chip = e.target.closest('[data-col-q]');
+    if (all) {
+      collectItemsFor(sid).filter(x => colUsable(x.round)).forEach(x => x.result.wrong.forEach(q => {
+        const k = colKey(sid, x.round.id, q);
+        if (all.dataset.colAll === '1') colExcluded.delete(k); else colExcluded.add(k);
+      }));
+    } else if (chip) {
+      const k = colKey(sid, chip.dataset.colR, Number(chip.dataset.colQ));
+      if (colExcluded.has(k)) colExcluded.delete(k); else colExcluded.add(k);
+    } else return;
+    document.getElementById('colPrintWrap').innerHTML = '';
+    updateCollectInfo();
+  });
   const modeWrap = document.getElementById('colModeWrap');
   const paintMode = () => modeWrap.querySelectorAll('[data-col-mode]').forEach(b => b.classList.toggle('active', b.dataset.colMode === colMode));
   paintMode();
