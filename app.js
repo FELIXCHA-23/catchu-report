@@ -3605,7 +3605,7 @@ async function buildCollect() {
   } finally { btn.disabled = false; updateCollectInfo(); }
 }
 let colUrl = '';
-// 오답 모음 시험지 등록: 학생 · 이번 주 주차마다 한 장. 아직 채점 전이면 그 시험지를 새 내용으로 바꾸고, 이미 채점했으면 채점 기록은 그대로 두고 새 회차(2회, 3회…)로 만듦
+// 오답 모음 시험지 등록: 학생의 이번 주 개별 시험지로. 한 학생이 같은 주에 캐치유 시험지·오답 모음을 여러 장 가질 수 있음
 // round.collect[새 번호 - 1] = { r: 원래 회차 id, q: 원래 번호, k: 'retest'(재시험지 문제) | 'main'(본시험지 문제) }
 async function registerCollectRound(student, sources, res, first, last) {
   const items = (res.items || []).map(it => ({ r: sources[it.src].roundId, q: Number(it.n), k: it.kind || 'retest' }));
@@ -3613,7 +3613,9 @@ async function registerCollectRound(student, sources, res, first, last) {
   const date = toISODate(new Date()), week = currentWeekLabel(), year = date.slice(0, 4);
   const grade = student.examGrade || student.grade || (state.rounds.find(r => r.id === items[0].r) || {}).grade || '';
   const mine = state.rounds.filter(r => r.collect && r.studentId === student.id && roundWeekLabel(r) === week && (r.date || '').slice(0, 4) === year);
-  let round = mine.find(r => !state.results.some(x => x.roundId === r.id));
+  // 같은 주에 여러 장 가능: 기간(제목)이 같고 아직 채점 전인 것만 새 내용으로 바꾸고, 기간이 다르거나 이미 채점했으면 새 회차(2회, 3회…)로 하나 더 만듦
+  const title = `${student.name} 오답 모음 (${first === last ? first : first + '~' + last})`;
+  let round = mine.find(r => r.title === title && !state.results.some(x => x.roundId === r.id));
   const updated = !!round;
   // 문항별 유형·난이도·역량·학기: 원래 회차의 그 번호 값을 새 번호로 옮겨 옴 (보고서 분석이 그대로 되게)
   const types = [], difficulty = {}, competency = {}, terms = {};
@@ -3632,14 +3634,14 @@ async function registerCollectRound(student, sources, res, first, last) {
   });
   const fields = {
     date, grade, total: items.length, types, week, individual: true, studentId: student.id, collect: items,
-    title: `${student.name} 오답 모음 (${first === last ? first : first + '~' + last})`,
+    title,
     difficulty: Object.keys(difficulty).length ? difficulty : undefined, competency: Object.keys(competency).length ? competency : undefined, terms: Object.keys(terms).length ? terms : undefined,
     mainInfoTried: 'collect', diffRepairTried: 'collect',   // 자동 유형 분석·난이도 다시 읽기는 하지 않음 (원래 회차 값을 그대로 씀)
   };
   if (round) Object.assign(round, fields);
   else {
     round = { id: uid(), ...fields };
-    if (mine.length) round.session = mine.length + 1;
+    if (mine.length) round.session = Math.max(1, ...mine.map(r => r.session || 1)) + 1;
     state.rounds.push(round);
   }
   saveState();
