@@ -1385,6 +1385,71 @@ function renderElemStatus() {
     <tr><th rowspan="2">학생</th><th colspan="2">${escapeHtml(info.label)} 1회</th><th colspan="2">${escapeHtml(info.label)} 2회</th></tr>
     <tr><th>본시험지</th><th>재시험지</th><th>본시험지</th><th>재시험지</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
+// 쌍둥이·형제처럼 같은 시험지를 보는 학생: 파일 이름에 이름(성 뺀 두 글자 이상)이 들어 있는 다른 초등 학생 (예: "…문제지 우리두리.pdf" → 임우리·임두리)
+function elemNamedSiblings(s, fileName) {
+  const fn = String(fileName || '').replace(/\s+/g, '');
+  return filterByCurrentTeacher(state.students).filter(o => {
+    if (!o || o.id === s.id || o.deleted) return false;
+    const g = o.examGrade || o.grade;
+    if (g !== (s.examGrade || s.grade)) return false;
+    const nm = String(o.name || '').replace(/\s+/g, '');
+    const given = nm.length >= 3 ? nm.slice(1) : '';
+    return given.length >= 2 && fn.includes(given);
+  });
+}
+// 같은 주·같은 회차에 다른 학생이 이미 올려 분석해 둔 똑같은 시험지 (유형이 90% 이상 같으면 같은 시험지로 봄)
+function elemTwinRound(info, n, finfo, exceptId) {
+  if (!finfo || !finfo.types || Object.keys(finfo.types).length < 5) return null;
+  const cands = state.rounds.filter(r => r.elem && !r.retestOnly && !r.collect && r.id !== exceptId && r.week === info.label && r.session === n && (r.date || '').slice(0, 4) === info.year && r.types && r.types.length);
+  let best = null;
+  cands.forEach(r => {
+    const tr = typeRatio(finfo.types, (r.mainInfo && r.mainInfo.types) || roundTypeMap(r));
+    const tr2 = typeRatio(finfo.types, roundTypeMap(r));
+    const ok = tr.n >= 5 && tr.ratio >= 0.9 && tr2.n >= 5 && tr2.ratio >= 0.9;   // 읽어 둔 유형표와 분석된 유형이 둘 다 맞아야 함
+    if (ok && (!best || tr2.ratio > best.ratio)) best = { r, ratio: tr2.ratio };
+  });
+  return best ? best.r : null;
+}
+// 분석 결과(유형·문항 수·난이도·역량·학기·정답)를 다른 회차에서 그대로 가져옴
+function copyRoundAnalysis(src, dst) {
+  dst.total = src.total;
+  dst.types = JSON.parse(JSON.stringify(src.types || []));
+  ['difficulty', 'competency', 'terms', 'answers'].forEach(k => { if (src[k]) dst[k] = JSON.parse(JSON.stringify(src[k])); else delete dst[k]; });
+}
+function isRetestFileInfo(name, finfo) {
+  return /\[\s*오답\s*\]/.test(String(name || '')) || /\[\s*오답\s*\]|오답\s*오답/.test(String((finfo && finfo.title) || ''));
+}
+// 이 학생 칸에 올린 본시험지를, 파일 이름에 함께 적힌 다른 학생(쌍둥이 등)에게도 똑같이 올림 (이미 본시험지가 있으면 건드리지 않음)
+async function elemShareMainToSiblings(s, n, info, src, file, dataUrl) {
+  const done = [];
+  for (const o of elemNamedSiblings(s, file.name)) {
+    if (elemSlotRound(o.id, info, n)) continue;
+    const g = o.examGrade || o.grade;
+    const nr = { id: uid(), date: src.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: o.id, week: info.label, session: n, elem: true };
+    copyRoundAnalysis(src, nr);
+    if (src.mainInfo) nr.mainInfo = src.mainInfo;
+    if (src.examRange) nr.examRange = src.examRange;
+    state.rounds.push(nr);
+    saveState();
+    if (await window.KMMS.uploadExam(nr, { name: file.name, dataUrl })) done.push(o.name);
+  }
+  if (done.length) { toast(`파일 이름에 함께 적힌 ${done.join('·')} 학생에게도 같은 본시험지를 올렸어요.`); renderElemStatus(); }
+}
+// 재시험지도 똑같이: 파일 이름에 함께 적힌 학생의 같은 회차 본시험지와 유형이 맞고 재시험지가 아직 없으면 같이 올림
+async function elemShareRetestToSiblings(s, n, info, file, dataUrl, finfo) {
+  const done = [];
+  for (const o of elemNamedSiblings(s, file.name)) {
+    const r2 = elemSlotRound(o.id, info, n);
+    if (!r2 || r2.retestPath || !(r2.types && r2.types.length)) continue;
+    if (finfo && finfo.types && Object.keys(finfo.types).length >= 5) {
+      const tr = typeRatio(finfo.types, await infoOfRound(r2));
+      if (tr.n >= 5 && tr.ratio < 0.5) continue;   // 그 학생 시험지와 유형이 다르면 올리지 않음
+    }
+    window.__lastRetestInfo = finfo || null;
+    if (await window.KMMS.uploadAux(r2, 'retest', { name: file.name, dataUrl, __matched: true, __answersOk: true })) done.push(o.name);
+  }
+  if (done.length) { toast(`파일 이름에 함께 적힌 ${done.join('·')} 학생에게도 같은 재시험지를 올렸어요.`); renderElemStatus(); }
+}
 async function elemHandleFile(sid, n, kind, file) {
   if (!window.KMMS) { toast('로그인한 뒤에 올릴 수 있어요.'); return; }
   if (window.KMMS.demo) { toast('체험(guest) 모드에서는 시험지를 올릴 수 없어요.'); return; }
@@ -1393,17 +1458,75 @@ async function elemHandleFile(sid, n, kind, file) {
   const s = state.students.find(x => x.id === sid);
   if (!s) return;
   const info = elemWeekInfo();
-  const r = elemSlotRound(sid, info, n);
-  const readUrl = () => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
+  let r = elemSlotRound(sid, info, n);
+  const dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
+  const finfo = await describeFile({ name: file.name, dataUrl });   // PDF면 제목·문항별 유형을 읽어 둠 (사진이면 null)
+  // 본시험지 칸에 재시험지([오답] 파일)를 놓았으면: 본시험지가 있으면 재시험지로 올리고, 없으면 알려 줌
+  if (kind === 'main' && isRetestFileInfo(file.name, finfo)) {
+    if (!(r && r.types && r.types.length)) { toast('이 파일은 재시험지([오답])예요. 본시험지를 먼저 올린 뒤 재시험지 칸에 올려 주세요.'); return; }
+    toast('이 파일은 재시험지([오답])라서 재시험지 칸에 올릴게요.');
+    kind = 'retest';
+  }
   if (kind === 'retest') {
     if (!r || !(r.types && r.types.length)) { toast('본시험지를 먼저 올려 주세요. 재시험지는 본시험지를 올린 뒤에 올려요.'); return; }
     toast('재시험지를 올리는 중…');
-    await window.KMMS.uploadAux(r, 'retest', { name: file.name, dataUrl: await readUrl() });
+    const ok = await window.KMMS.uploadAux(r, 'retest', { name: file.name, dataUrl });
+    if (ok) await elemShareRetestToSiblings(s, n, info, file, dataUrl, finfo || window.__lastRetestInfo);
     return;
   }
-  if (r) { toast('시험지를 올리는 중…'); await window.KMMS.uploadExam(r, { name: file.name, dataUrl: await readUrl() }); return; }   // 이미 있는 회차는 파일만 바꿈
-  // 새 시험지: AI가 유형을 분석해서 이 학생의 개별 시험지로 저장
-  await startMainExamAnalysis(file, s.examGrade || s.grade, { statusId: 'esAnalyzeStatus', elem: { studentId: s.id, grade: s.examGrade || s.grade, week: info.label, session: n, date: info.date, title: `${info.label} ${n}회` } });
+  // 이미 있는 회차에 다른 시험지로 교체: 파일만 바꾸면 예전 시험지의 유형이 그대로 남아 재시험지가 안 맞게 되므로, 내용이 다르면 유형도 새로 맞춤
+  if (r) {
+    const differs = !r.collect && finfo && Object.keys(finfo.types || {}).length >= 5 && (() => { const tr = typeRatio(finfo.types, roundTypeMap(r)); return tr.n >= 5 && tr.ratio < 0.8; })();
+    if (!differs) {
+      toast('시험지를 올리는 중…');
+      if (await window.KMMS.uploadExam(r, { name: file.name, dataUrl }) && finfo && Object.keys(finfo.types || {}).length >= 5 && !r.collect) { r.mainInfo = finfo; if (finfo.range) r.examRange = String(finfo.range); saveState(); }
+      return;
+    }
+    const twin = elemTwinRound(info, n, finfo, r.id);
+    if (twin) {
+      toast('시험지를 올리는 중…');
+      if (!(await window.KMMS.uploadExam(r, { name: file.name, dataUrl }))) return;
+      copyRoundAnalysis(twin, r);
+      r.mainInfo = finfo; if (finfo.range) r.examRange = String(finfo.range);
+      saveState(); refreshAfterFileChange();
+      const tw = state.students.find(x => x.id === twin.studentId);
+      toast(`새 시험지가 ${tw ? tw.name + ' 학생과' : '다른 학생과'} 같은 시험지라서 유형도 그대로 맞췄어요.`);
+      return;
+    }
+    // 같은 시험지를 가진 학생이 없으면 새 파일을 AI가 다시 분석해서 이 회차의 유형을 바꿈 (채점 기록은 그대로 둠)
+    await startMainExamAnalysis(file, r.grade, { statusId: 'esAnalyzeStatus', elem: { studentId: s.id, grade: r.grade, week: r.week, session: r.session, date: r.date, title: r.title || `${info.label} ${n}회`, replaceRoundId: r.id } });
+    return;
+  }
+  // 새 시험지: 같은 주·같은 회차에 똑같은 시험지를 다른 학생이 이미 올렸으면 그 분석을 그대로 씀 (AI 분석 없이)
+  const twin = elemTwinRound(info, n, finfo, null);
+  const g = s.examGrade || s.grade;
+  if (twin && twin.grade === g) {
+    const nr = { id: uid(), date: twin.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: s.id, week: info.label, session: n, elem: true };
+    copyRoundAnalysis(twin, nr);
+    nr.mainInfo = finfo; if (finfo.range) nr.examRange = String(finfo.range);
+    state.rounds.push(nr);
+    saveState();
+    toast('시험지를 올리는 중…');
+    if (await window.KMMS.uploadExam(nr, { name: file.name, dataUrl })) {
+      const tw = state.students.find(x => x.id === twin.studentId);
+      toast(`${tw ? tw.name + ' 학생과' : '다른 학생과'} 같은 시험지라서 분석 결과를 그대로 썼어요.`);
+      renderElemStatus();
+      await elemShareMainToSiblings(s, n, info, nr, file, dataUrl);
+    }
+    return;
+  }
+  // 처음 보는 시험지: AI가 유형을 분석해서 이 학생의 개별 시험지로 저장
+  await startMainExamAnalysis(file, g, { statusId: 'esAnalyzeStatus', elem: { studentId: s.id, grade: g, week: info.label, session: n, date: info.date, title: `${info.label} ${n}회` } });
+  // 분석이 끝나 회차가 생기면, 파일 이름에 함께 적힌 학생(쌍둥이 등)에게도 같은 시험지로 올림
+  if (elemNamedSiblings(s, file.name).length) {
+    for (let k = 0; k < 120; k++) {
+      const made = elemSlotRound(sid, info, n);
+      if (made && made.types && made.types.length && made.examPath) { await elemShareMainToSiblings(s, n, info, made, file, dataUrl); break; }
+      const btn = document.getElementById('aiAnalyzeBtn');
+      if (k > 5 && btn && !btn.disabled && !made) break;   // 분석이 끝났는데 회차가 안 생겼으면(실패) 그만
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  }
 }
 document.addEventListener('DOMContentLoaded', () => {
   const card = document.getElementById('elemStatusCard');
@@ -2606,7 +2729,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const finalDifficulty = isElementaryGrade(grade) ? elementaryFixedDifficulty(total) : pendingDifficulty;
 
     let savedRound;
-    if (editingRoundId) {
+    const replaceRound = ex && ex.replaceRoundId ? state.rounds.find(x => x.id === ex.replaceRoundId) : null;
+    if (replaceRound) {
+      // 초등 학생 칸에서 다른 시험지로 교체: 새로 분석한 유형으로 바꿈 (날짜·주차·회차·학생·채점 기록은 그대로)
+      const r = replaceRound;
+      r.total = total; r.types = types;
+      if (finalDifficulty) r.difficulty = finalDifficulty;
+      if (mergedCompetency) r.competency = mergedCompetency; else delete r.competency;
+      if (pendingTerms) r.terms = pendingTerms;
+      if (pendingAnswers) r.answers = pendingAnswers; else delete r.answers;
+      delete r.mainInfo; delete r.examRange; delete r.mainInfoTried; delete r.diffRepairTried;
+      savedRound = r;
+    } else if (editingRoundId) {
       const r = state.rounds.find(x => x.id === editingRoundId);
       r.date = date; r.grade = grade; r.total = total; r.types = types; r.examFile = storableExamFile(pendingExamFile); r.title = title || undefined;
       if (finalDifficulty) r.difficulty = finalDifficulty;
