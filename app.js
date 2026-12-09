@@ -1006,6 +1006,9 @@ document.addEventListener('DOMContentLoaded', () => {
   TEACHER_OPTIONS.forEach(t => teacherSel.insertAdjacentHTML('beforeend', `<option value="${t}">${t}</option>`));
   classSel.addEventListener('change', () => {
     if (CLASS_TEACHER_MAP[classSel.value]) teacherSel.value = CLASS_TEACHER_MAP[classSel.value];
+    // 입학테스트 반을 고르면 담당은 원장(차성빈)으로 자동 선택 — 선택칸에서 직접 바꿀 수 있음.
+    // (반 기준 일괄 적용·명단 가져오기에는 넣지 않아 기존 입학테스트 학생 담당은 그대로 둠)
+    else if (classSel.value === '입학테스트') teacherSel.value = DIRECTOR_NAME;
   });
 
   document.getElementById('studentForm').addEventListener('submit', e => {
