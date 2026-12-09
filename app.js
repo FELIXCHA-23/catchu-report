@@ -3480,8 +3480,9 @@ function saveCurrentScore(silent) {
   const existing = state.results.find(r => r.studentId === student.id && r.roundId === round.id);
   const by = getCurrentTeacher();
   scoredThisSession.add(student.id);
-  if (existing) { existing.wrong = wrong; if (by) existing.by = by; }
-  else state.results.push({ id: uid(), studentId: student.id, roundId: round.id, wrong, ...(by ? { by } : {}) });
+  // at = 처음 채점한 날 (입학테스트 보고서에 시험 본 날짜로 나옴). 이미 있으면 다시 채점해도 바꾸지 않음
+  if (existing) { existing.wrong = wrong; if (by) existing.by = by; if (!existing.at && isEntranceStudent(student)) existing.at = toISODate(new Date()); }
+  else state.results.push({ id: uid(), studentId: student.id, roundId: round.id, wrong, at: toISODate(new Date()), ...(by ? { by } : {}) });
   saveState();
   renderRounds(); populateSelects();
   // 보고서 탭의 학생 드롭다운도 방금 채점한 학생으로 바로 맞춰둠 (보고서 탭을 열면 이 학생 보고서가 바로 뜸)
@@ -4255,10 +4256,19 @@ function studentScoredRounds(studentId) {
     return EXAMPLE_ROUNDS.map(r => ({ round: r, label: roundLabel(r), result: EXAMPLE_RESULTS.find(x => x.roundId === r.id) }));
   }
   const ascRounds = [...state.rounds].sort((a, b) => a.date.localeCompare(b.date) || (a.session || 0) - (b.session || 0));
-  return ascRounds
-    .map(r => ({ round: r, label: roundLabel(r), result: state.results.find(x => x.studentId === studentId && x.roundId === r.id) }))
+  const student = state.students.find(s => s.id === studentId);
+  const list = ascRounds
+    .map(r => ({ round: r, label: roundLabel(r), date: r.date, result: state.results.find(x => x.studentId === studentId && x.roundId === r.id) }))
     .filter(x => x.result);
+  // 입학테스트 학생은 시험지 회차에 적힌 날짜(9/30 같은 고정값)가 아니라 실제로 시험 보고 채점한 날로 보여줌
+  if (isEntranceStudent(student)) {
+    list.forEach(x => { x.date = entranceTestDate(x.result); const d = new Date(x.date + 'T00:00:00'); x.label = `${d.getMonth() + 1}/${d.getDate()}`; });
+    list.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  return list;
 }
+// 입학테스트 학생이 시험 본 날: 채점 기록에 적힌 날짜(at), 없으면 보고서 출력일
+function entranceTestDate(result) { return (result && /^\d{4}-\d{2}-\d{2}$/.test(result.at || '')) ? result.at : printDateISO(); }
 
 function computeStudentReport(studentId, fromRoundId, toRoundId, excludedIds) {
   const student = studentId === EXAMPLE_STUDENT_ID ? EXAMPLE_STUDENT : state.students.find(s => s.id === studentId);
@@ -4277,7 +4287,7 @@ function computeStudentReport(studentId, fromRoundId, toRoundId, excludedIds) {
     const wrongSet = new Set(x.result.wrong);
     const correct = x.round.total - wrongSet.size;
     const pct = x.round.total ? Math.round((correct / x.round.total) * 100) : 0;
-    return { label: isEntranceStudent(student) ? '입학테스트' : x.label, date: isEntranceStudent(student) ? shortDate(printDateISO()) : shortDate(x.round.date), pct, correct, total: x.round.total, roundId: x.round.id };
+    return { label: isEntranceStudent(student) ? '입학테스트' : x.label, date: shortDate(x.date || x.round.date), pct, correct, total: x.round.total, roundId: x.round.id };
   });
 
   // 유형명이 아니라 중단원 기준으로 묶음 (typeGroupKey) — 유형명 그대로 묶으면 주차마다 이름이 조금씩
@@ -4844,7 +4854,7 @@ function populateReportRoundSelects() {
   const fromSel = document.getElementById('reportFromSel');
   const toSel = document.getElementById('reportToSel');
   const rounds = studentId ? studentScoredRounds(studentId) : [];
-  const opts = rounds.map(x => `<option value="${x.round.id}">${escapeHtml(x.label)} (${shortDate(x.round.date)})</option>`).join('');
+  const opts = rounds.map(x => `<option value="${x.round.id}">${escapeHtml(x.label)} (${shortDate(x.date || x.round.date)})</option>`).join('');
   const studentChanged = studentId !== lastReportRangeStudentId;
   lastReportRangeStudentId = studentId;
   const prevFrom = fromSel.value, prevTo = toSel.value;
@@ -4854,7 +4864,7 @@ function populateReportRoundSelects() {
   if (studentChanged) {
     // 학생이 바뀌면 이번 보고서 기본 기간(8-3주차~9-3주차)으로 다시 맞춤 — 그 기간에 있는 회차만 걸러서
     // 처음/끝을 정하므로, 그 학생이 8-3주차나 9-3주차에 채점 기록이 없으면 있는 데이터 선에서 자동으로 줄어듦
-    const inWindow = rounds.filter(x => x.round.date >= DEFAULT_REPORT_FROM_DATE && x.round.date <= DEFAULT_REPORT_TO_DATE);
+    const inWindow = rounds.filter(x => (x.date || x.round.date) >= DEFAULT_REPORT_FROM_DATE && (x.date || x.round.date) <= DEFAULT_REPORT_TO_DATE);
     const fromR = inWindow.length ? inWindow[0] : rounds[0];
     const toR = inWindow.length ? inWindow[inWindow.length - 1] : rounds[rounds.length - 1];
     fromSel.value = fromR.round.id;
@@ -4878,7 +4888,7 @@ function renderReportRoundChecks(studentId, inRange) {
   box.style.display = '';
   box.innerHTML = `<div class="rrc-head"><b>보고서에 넣을 회차</b> <span class="field-hint">${onCount}/${inRange.length}개 선택 · 체크를 끄면 그 회차는 보고서에서 빠져요${inRange.length < 2 ? ' · 위의 시작 회차를 더 앞으로 바꾸면 회차가 더 나와요' : ''}</span>
       <button type="button" class="btn small" data-rrc="all">모두 선택</button></div>
-    <div class="rrc-list">${inRange.map(x => `<label class="rrc-item${ex.has(x.round.id) ? ' off' : ''}"><input type="checkbox" value="${x.round.id}"${ex.has(x.round.id) ? '' : ' checked'}> ${escapeHtml(x.label)} <span class="field-hint">${shortDate(x.round.date)}</span></label>`).join('')}</div>`;
+    <div class="rrc-list">${inRange.map(x => `<label class="rrc-item${ex.has(x.round.id) ? ' off' : ''}"><input type="checkbox" value="${x.round.id}"${ex.has(x.round.id) ? '' : ' checked'}> ${escapeHtml(x.label)} <span class="field-hint">${shortDate(x.date || x.round.date)}</span></label>`).join('')}</div>`;
   box.querySelectorAll('input[type=checkbox]').forEach(cb => cb.addEventListener('change', () => {
     if (cb.checked) ex.delete(cb.value); else ex.add(cb.value);
     renderReportTab();
@@ -5275,7 +5285,7 @@ function renderReportTab() {
   const extendFromSel = document.getElementById('reportExtendFromSel');
   const extendToSel = document.getElementById('reportExtendToSel');
   if (extendFromSel && extendToSel) {
-    const opts = allScoredRounds.map(x => `<option value="${x.round.id}">${escapeHtml(x.label)} (${shortDate(x.round.date)})</option>`).join('');
+    const opts = allScoredRounds.map(x => `<option value="${x.round.id}">${escapeHtml(x.label)} (${shortDate(x.date || x.round.date)})</option>`).join('');
     extendFromSel.innerHTML = opts;
     extendToSel.innerHTML = opts;
     extendFromSel.value = extendFromId;

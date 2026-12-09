@@ -285,6 +285,29 @@
     return local.filter(r => !seen.has(r.id)).reverse().concat(data || []);
   }
 
+  // 입학테스트 학생의 채점 기록에 시험 본 날짜(at)가 없으면, 채점 이력에서 처음 채점한 날을 찾아 채워 넣음
+  // (예전에는 날짜를 따로 적지 않아서 보고서에 시험지 회차의 고정 날짜(9/30 등)가 나왔음). 기록은 지우지 않고 날짜만 더함
+  async function backfillEntranceDates() {
+    if (!sb || !session || demoMode || !ready) return;
+    const isEnt = typeof isEntranceStudent === 'function' ? isEntranceStudent : (s => s && s.class === '입학테스트');
+    const ents = new Set((state.students || []).filter(isEnt).map(s => s.id));
+    const todo = (state.results || []).filter(r => ents.has(r.studentId) && !r.at);
+    if (!todo.length) return;
+    const local = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    let changed = 0;
+    for (const r of todo) {
+      const { data, error } = await sb.from('records').select('id,data,updated_at').eq('collection', HIST_COL)
+        .eq('data->>sid', r.studentId).eq('data->>rnd', r.roundId).eq('data->>col', 'results').order('id', { ascending: true }).limit(1);
+      if (error) { console.warn(error); continue; }
+      const h = data && data[0];
+      const at = h && (h.data.at || h.updated_at);
+      if (!at || r.at) continue;
+      r.at = local(at);
+      changed++;
+    }
+    if (changed && typeof saveState === 'function') { saveState(); if (typeof renderAll === 'function') renderAll(); }
+  }
+
   // 이력의 한 줄을 지금 데이터로 되살림 (기존 기록은 지우지 않고, 같은 학생·같은 회차 결과가 있으면 그 내용을 이력 내용으로 바꿈 — 바꾸기 전 내용도 이력에 남음)
   function restoreHistoryItem(h) {
     const path = h.col.split('.');
@@ -753,6 +776,7 @@ body.kmms-observer .tab-btn[data-tab="data"],body.kmms-observer #panel-data{disp
       schedulePush(); // 시작 전에 생긴 로컬 변경(공용 시험지 반영 등) 올리기
       setTimeout(() => { autoPrintHost().catch(e => console.warn('auto print host failed', e)); }, 2000);   // 원장 PC는 열면 바로 출력 담당
       setTimeout(() => { healRetestFiles().catch(e => console.warn('heal failed', e)); }, 2500);   // 끊어진 재시험지 연결 되찾기
+      setTimeout(() => { backfillEntranceDates().catch(e => console.warn('entrance date backfill failed', e)); }, 3000);   // 입학테스트 채점 날짜 채우기
     } catch (e) {
       console.error(e);
       gate(`<h1>불러오기 실패</h1><p class="kg-sub">${esc(e.message || e)}</p><button type="button" class="kg-main" onclick="location.reload()">새로고침</button>`);
