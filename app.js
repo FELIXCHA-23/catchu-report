@@ -1832,22 +1832,13 @@ async function confirmRetestAnswers(file) {
     });
   });
 }
-// 재시험지 업로드 직전에 호출됨(cloud.js uploadAux): 고른 회차가 이 재시험지와 맞는지 확인하고, 더 잘 맞는 회차가 있으면 물어봄
-// 돌려주는 값: 붙일 회차 / null(취소)
+// 재시험지 업로드 직전에 호출됨(cloud.js uploadAux): 파일의 제목·범위·유형표만 읽어 두고(나중에 같은 시험 찾기에 씀) 고른 회차에 그대로 붙임.
+// 예전에는 유형 이름을 견줘 "선택한 회차와 유형이 달라 보여요" 창을 띄웠는데, 본시험지 유형 이름(AI 분석)과 재시험지 PDF의 유형 이름이
+// 표현만 달라도 틀렸다고 나와서 원장님 요청으로 없앰 (2026-12-18). 돌려주는 값: 붙일 회차
 async function checkRetestMatch(round, file) {
   window.__lastRetestInfo = null;
-  const info = await describeFile(file);
-  if (info) window.__lastRetestInfo = info;
-  if (!info || round.retestOnly || !info.types || Object.keys(info.types).length < 5) return round;
-  const cur = typeRatio(info.types, await infoOfRound(round));
-  if (cur.n < 5 || cur.ratio >= 0.5) return round;   // 잘 맞으면 그대로
-  const ranked = await scoreRounds(info, recentRealRounds(round.grade));
-  const better = ranked.filter(c => c.n >= 5 && c.ratio >= 0.8);
-  const ans = await askRetestTarget(file.name, ranked.filter(c => c.n >= 5 && c.ratio >= 0.5 || c.round.id === round.id), {
-    title: '선택한 회차와 유형이 달라 보여요',
-    note: better.length ? '이 재시험지는 아래 시험지와 유형이 더 잘 맞아요. 붙일 시험지를 골라 주세요.' : `선택한 회차(${roundLabel(round)})와 유형이 거의 맞지 않아요. 그래도 붙이려면 그 회차를 누르세요.`,
-  });
-  return ans && ans.round ? ans.round : null;
+  try { const info = await describeFile(file); if (info) window.__lastRetestInfo = info; } catch (e) { /* 못 읽어도 그대로 올림 */ }
+  return round;
 }
 // 본시험지를 등록한 직후: 먼저 올려 둔 재시험지(임시 회차) 중 이 시험지의 것을 찾아 합침. 확실하지 않으면 물어봄
 async function matchPlaceholdersFor(round) {
@@ -2019,23 +2010,8 @@ function retestSourceLine(round, student) {
   const sg = student && (student.examGrade || student.grade);
   return `<div class="field-hint">출처: <b>${escapeHtml(round.grade || '-')}</b> ${escapeHtml(roundLabel(round))} · ${escapeHtml(round.title || '')} · 파일 ${escapeHtml(round.retestName || '(이름 없음)')}${sg ? ' · 학생 학년 ' + escapeHtml(sg) : ''}</div>`;
 }
-// 재시험지 PDF 안의 문항별 유형명이 이 회차의 유형과 거의 안 맞으면(다른 학년·다른 시험지 파일이 붙은 경우) 경고. 파일마다 한 번만 읽음
-const contentWarnCache = {};
-async function retestContentWarn(round, paperBuf) {
-  try {
-    if (!(window.RETEST && window.RETEST.describePaper)) return '';
-    const key = round.id + '|' + round.retestPath;
-    if (!(key in contentWarnCache)) {
-      const info = await window.RETEST.describePaper(paperBuf.slice(0));
-      const tr = typeRatio(info.types, await infoOfRound(round));
-      contentWarnCache[key] = tr.n >= 5 && tr.ratio < 0.3 ? { hit: tr.hit, n: tr.n, range: info.range || info.title || '' } : null;
-    }
-    const w = contentWarnCache[key];
-    if (!w) return '';
-    const can = window.KMMS && !window.KMMS.demo;
-    return `<div class="field-hint" style="color:#c0392b;font-weight:700;">⚠ 이 회차(${escapeHtml(round.grade || '')} ${escapeHtml(round.title || roundLabel(round))})에 올라간 재시험지 파일의 내용이 이 회차의 유형과 맞지 않아요 (유형 ${w.hit}/${w.n} 일치${w.range ? ' · 파일 범위: ' + escapeHtml(w.range) : ''}). 다른 학년·다른 시험의 재시험지가 붙은 것 같아요. ${can ? `<button type="button" class="icon-btn" data-exam-upload="${round.id}" data-kind="retest">재시험지 교체</button>` : ''}</div>`;
-  } catch (e) { console.warn('content warn failed', e); return ''; }
-}
+// 재시험지 내용(유형 이름)과 본시험지 유형을 견줘 띄우던 빨간 경고는 잘못 나오는 경우가 많아 없앰 (2026-12-18)
+async function retestContentWarn() { return ''; }
 // 학생 재시험지를 만들 때 쓰는 경고 (학생 학년 · 시험지 학년 · 파일 이름 학년 비교)
 function retestGradeWarn(round, student) {
   const fg = gradeInName(round.retestName);
