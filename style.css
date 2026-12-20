@@ -778,3 +778,11 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 .col-q-img { background: #fff; border-radius: 6px; min-height: 60px; display: flex; align-items: center; justify-content: center; }
 .col-q-img img { width: 100%; height: auto; display: block; border-radius: 6px; }
 @media (max-width: 600px) { .col-q-cards { grid-template-columns: 1fr; } }
+
+/* 교육과정 단원 번호 (curriculum.js) — 유형 앞 "2-3" 꼬리표와 학년·학기·단원 머리줄 */
+.cur-no { display: inline-block; min-width: 26px; margin-right: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 3px; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; color: var(--ink-soft); background: var(--surface-page); font-variant-numeric: tabular-nums; vertical-align: 1px; }
+.type-group-head { grid-column: 1 / -1; margin: 6px 0 -2px; padding-bottom: 3px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+.type-group-head:first-child { margin-top: 0; }
+table.report-table tr.cur-head td { text-align: left; font-size: 12px; font-weight: 700; color: var(--ink-soft); background: var(--surface-page); padding-top: 6px; padding-bottom: 6px; }
+.ent-type .cur-no { min-width: 0; margin-right: 4px; font-size: 10px; line-height: 14px; }
+.unit-name .unit-sub { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }

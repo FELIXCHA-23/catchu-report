@@ -1600,15 +1600,19 @@ function renderEntranceStatus() {
     const n = kids.filter(s => (s.examGrade || s.grade) === g).length;
     const items = rs.map(r => {
       // 유형별 분류: 대단원(unit) 단위로 묶고 그 아래 유형과 문항 번호·개수를 보여줌
+      // 교육과정표(curriculum.js)에서 찾으면 "중1 1학기 · 1단원 소인수분해"로 묶고 단원 순서대로, 유형 앞에 단원-중단원 번호
       const groups = [];
-      (r.types || []).forEach(t => {
-        const major = t.unit ? t.unit.split(' - ')[0].trim() : '(단원 미지정)';
-        let gr = groups.find(x => x.major === major);
-        if (!gr) { gr = { major, list: [], cnt: 0 }; groups.push(gr); }
-        gr.list.push(t); gr.cnt += (t.questions || []).length;
-      });
+      const minQ = t => Math.min(...(t.questions || []).map(Number).filter(n => !isNaN(n)), 999);
+      (r.types || []).map(t => ({ t, cur: curInfoForRoundType(r, t) }))
+        .sort((a, b) => ((a.cur ? a.cur.sortKey : Infinity) - (b.cur ? b.cur.sortKey : Infinity)) || (minQ(a.t) - minQ(b.t)))
+        .forEach(({ t, cur }) => {
+          const major = cur ? `${curTermLabel(cur)} · ${cur.unitNo}단원 ${cur.unitName}` : (t.unit ? t.unit.split(' - ')[0].trim() : '(단원 미지정)');
+          let gr = groups.find(x => x.major === major);
+          if (!gr) { gr = { major, list: [], cnt: 0 }; groups.push(gr); }
+          gr.list.push({ t, cur }); gr.cnt += (t.questions || []).length;
+        });
       const typeHtml = groups.length ? groups.map(gr => `<div class="ent-unit"><b>${escapeHtml(gr.major)}</b> <span class="field-hint">${gr.cnt}문항</span>
-        <div class="ent-types">${gr.list.map(t => `<span class="ent-type" title="${escapeHtml(t.unit || '')}">${escapeHtml(t.name)} <i>${rangeToString(t.questions || [])}</i></span>`).join('')}</div></div>`).join('')
+        <div class="ent-types">${gr.list.map(({ t, cur }) => `<span class="ent-type" title="${escapeHtml(cur ? curCaption(cur) + ' › ' + t.name : (t.unit || ''))}">${cur ? `<span class="cur-no">${escapeHtml(cur.code)}</span>` : ''}${escapeHtml(t.name)} <i>${rangeToString(t.questions || [])}</i></span>`).join('')}</div></div>`).join('')
         : '<div class="field-hint">유형 정보가 아직 없어요 (분석 전)</div>';
       const upBtn = can ? `<button class="icon-btn" data-exam-upload="${r.id}">${r.examPath ? '교체' : '올리기'}</button>` : '';
       const editBtn = can ? ` <button class="icon-btn" data-ent-edit="${r.id}" title="제목·학년을 바꾸거나 공용 시험지로 바꿔요">이름·학년·공용</button> <button class="icon-btn" data-ent-del="${r.id}">삭제</button>` : '';
@@ -4273,7 +4277,15 @@ function computeStudentReport(studentId, fromRoundId, toRoundId, excludedIds) {
   const reportKey = isEntranceStudent(student) ? typeDetailKey : typeGroupKey;
   const reportLabel = isEntranceStudent(student) ? typeDetailLabel : typeGroupLabel;
   const groupKeys = [];
-  windowed.forEach(x => x.round.types.forEach(t => { const key = reportKey(t); if (!groupKeys.includes(key)) groupKeys.push(key); }));
+  // 각 묶음이 교육과정의 몇 학년 몇 학기 몇 단원(중단원)인지 (curriculum.js) + 가장 앞 문항 번호(같은 중단원 안 순서용)
+  const keyCur = {}, keyMinQ = {};
+  windowed.forEach(x => x.round.types.forEach(t => {
+    const key = reportKey(t);
+    if (!groupKeys.includes(key)) groupKeys.push(key);
+    if (!(key in keyCur)) keyCur[key] = curInfoForRoundType(x.round, t);
+    const mq = Math.min(...(t.questions || []).map(Number).filter(n => !isNaN(n)));
+    if (isFinite(mq) && !(keyMinQ[key] <= mq)) keyMinQ[key] = mq;
+  }));
   // 항상 "단원 순서대로" 보이도록 정렬 — 대단원이 먼저 기준이 되고(같은 대단원끼리는 반드시 붙어서 나오고),
   // 그 안에서는 중단원이 교육과정상 처음 나간 날짜 순. 복습 주차에 새 소단원이 섞여 들어와도 순서가 안 흔들림
   const majorOrder = buildUnitOrderMap(t => t.unit ? t.unit.split(' - ')[0].trim() : null);
@@ -4282,6 +4294,16 @@ function computeStudentReport(studentId, fromRoundId, toRoundId, excludedIds) {
     const majorCmp = (majorOrder[a.split(' - ')[0]] || '9999').localeCompare(majorOrder[b.split(' - ')[0]] || '9999');
     if (majorCmp !== 0) return majorCmp;
     return (typeOrder[a] || '9999').localeCompare(typeOrder[b] || '9999');
+  });
+  // 교육과정 순서(학년·학기 → 단원 → 중단원)로 다시 정렬. 같은 중단원 안에서는 입학테스트는 문항 번호 순, 나머지는 위 순서 그대로
+  // 교육과정표에서 못 찾은 유형은 맨 뒤에 예전 순서대로
+  const baseOrder = new Map(groupKeys.map((k, i) => [k, i]));
+  const curKey = k => keyCur[k] ? keyCur[k].sortKey : Infinity;
+  groupKeys.sort((a, b) => {
+    const ca = curKey(a), cb = curKey(b);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    if (isEntranceStudent(student) && keyMinQ[a] !== keyMinQ[b]) return (keyMinQ[a] ?? 999) - (keyMinQ[b] ?? 999);
+    return baseOrder.get(a) - baseOrder.get(b);
   });
 
   const typeStats = groupKeys.map((key, i) => {
@@ -4301,7 +4323,10 @@ function computeStudentReport(studentId, fromRoundId, toRoundId, excludedIds) {
     const delta = (first !== null && last !== null) ? last - first : null;
     const classAvg = computeClassAverageByType(roundIds, key, studentId, reportKey);
     const { title, caption } = reportLabel(key);
-    return { name: title, unit: caption, color: TYPE_COLORS[i % TYPE_COLORS.length], series, avg, first, last, delta, classAvg };
+    // 단원 설명: 교육과정표에서 찾으면 "중1 1학기 · 2단원 정수와 유리수 › 2-3 …", 못 찾으면 예전처럼 대단원 - 중단원
+    const cur = keyCur[key] || null;
+    const unit = cur ? curCaption(cur, isEntranceStudent(student) || curNorm(cur.midName) !== curNorm(title)) : caption;
+    return { name: title, unit, cur, color: TYPE_COLORS[i % TYPE_COLORS.length], series, avg, first, last, delta, classAvg };
   });
 
   // weighted overall accuracy across the window (more correct than averaging per-round %)
@@ -4415,13 +4440,16 @@ function computeUnitBreakdown(windowed) {
       if (!t.unit || !t.questions.length) return;
       const major = typeGroupKey(t);   // 대단원 - 중단원
       const wrongInType = t.questions.filter(q => wrongSet.has(q)).length;
-      if (!map[major]) map[major] = { unit: major, total: 0, correct: 0 };
+      if (!map[major]) map[major] = { unit: major, total: 0, correct: 0, cur: curInfoForRoundType(x.round, t) };
       map[major].total += t.questions.length;
       map[major].correct += t.questions.length - wrongInType;
     });
   });
   const unitOrder = buildUnitOrderMap(t => t.unit ? typeGroupKey(t) : null);
-  return Object.values(map).map(u => ({ ...u, pct: u.total ? Math.round((u.correct / u.total) * 100) : 0 })).sort((a, b) => (unitOrder[a.unit] || '9999').localeCompare(unitOrder[b.unit] || '9999'));
+  const curKey = u => u.cur ? u.cur.sortKey : Infinity;
+  return Object.values(map).map(u => ({ ...u, pct: u.total ? Math.round((u.correct / u.total) * 100) : 0 }))
+    .sort((a, b) => (unitOrder[a.unit] || '9999').localeCompare(unitOrder[b.unit] || '9999'))
+    .sort((a, b) => curKey(a) === curKey(b) ? 0 : (curKey(a) < curKey(b) ? -1 : 1));
 }
 
 // 문항별 학년-학기 표기를 "중1-1" 꼴로 통일 ("중1 1학기", "중2 1학기중간" 등도 받음)
@@ -4455,13 +4483,13 @@ function computeFocusUnits(windowed) {
     x.round.types.forEach(t => {
       if (!t.questions || !t.questions.length) return;
       const key = typeGroupKey(t);
-      if (!map[key]) map[key] = { key, total: 0, wrong: 0 };
+      if (!map[key]) map[key] = { key, total: 0, wrong: 0, cur: curInfoForRoundType(x.round, t) };
       map[key].total += t.questions.length;
       map[key].wrong += t.questions.filter(q => wrongSet.has(q)).length;
     });
   });
   return Object.values(map).filter(u => u.wrong > 0)
-    .map(u => ({ ...u, pct: Math.round(((u.total - u.wrong) / u.total) * 100), ...typeGroupLabel(u.key) }))
+    .map(u => { const l = typeGroupLabel(u.key); return { ...u, pct: Math.round(((u.total - u.wrong) / u.total) * 100), ...l, caption: u.cur ? curCaption(u.cur, curNorm(u.cur.midName) !== curNorm(l.title)) : l.caption }; })
     .sort((x, y) => x.pct - y.pct || y.wrong - x.wrong).slice(0, 3);
 }
 
@@ -4962,29 +4990,41 @@ function renderReportTab() {
     ? `<ul>${watch.map(t => `<li>${escapeHtml(t.name)} <span class="tnum">${t.avg}%</span></li>`).join('')}</ul>`
     : '<div class="empty">대표 취약 유형이 없어요</div>';
 
+  // 학년·학기·단원이 바뀌는 곳마다 "중1 1학기 · 2단원 정수와 유리수" 머리줄을 넣어 단원 순서가 한눈에 보이게 함
+  const curHead = t => t.cur ? `${curTermLabel(t.cur)} · ${t.cur.unitNo}단원 ${t.cur.unitName}` : '';
+  const curBadge = t => t.cur ? `<span class="cur-no">${escapeHtml(t.cur.code)}</span>` : '';
+  const curSub = t => !t.cur ? t.unit : (t.cur.midNo && (isEntranceStudent(student) || curNorm(t.cur.midName) !== curNorm(t.name)) ? t.cur.midName : '');
+  let prevCardHead = null;
   const typeCards = typeStats.map(t => {
     if (t.last === null) return '';
+    const head = curHead(t);
+    const headHtml = head !== prevCardHead && (head || prevCardHead) ? `<div class="type-group-head">${escapeHtml(head || '그 밖의 유형')}</div>` : '';
+    prevCardHead = head;
     const isStrength = strengths.includes(t);
     const isWatch = watch.includes(t);
     const badge = isStrength ? `<span class="badge good"><span class="dot"></span>강점 유형</span>`
       : isWatch ? `<span class="badge watch"><span class="dot"></span>집중 필요</span>` : '';
-    return `<div class="type-card">
-      <div class="type-name">${escapeHtml(t.name)}</div>
-      ${t.unit ? `<div class="type-unit">${escapeHtml(t.unit)}</div>` : ''}
+    return `${headHtml}<div class="type-card">
+      <div class="type-name">${curBadge(t)}${escapeHtml(t.name)}</div>
+      ${curSub(t) ? `<div class="type-unit">${escapeHtml(curSub(t))}</div>` : ''}
       <div class="type-row2"><span class="type-pct tnum">${t.last}%</span></div>
       ${buildBarRow(t.last, isWatch ? 'var(--warn-dot)' : t.color)}
       ${badge}
     </div>`;
   }).join('');
 
+  let prevRowHead = null;
   const tableRows = typeStats.map(t => {
+    const head = curHead(t);
+    const headRow = head !== prevRowHead && (head || prevRowHead) ? `<tr class="cur-head"><td colspan="${points.length + 2}">${escapeHtml(head || '그 밖의 유형')}</td></tr>` : '';
+    prevRowHead = head;
     const cells = points.map((p, i) => {
       const v = t.series[i];
       if (v === null) return '<td>—</td>';
       const watchCell = watch.includes(t) ? ' class="watch-cell"' : '';
       return `<td${watchCell} class="tnum">${v}%</td>`;
     }).join('');
-    return `<tr><td>${escapeHtml(t.name)}${t.unit ? `<span class="unit-sub">${escapeHtml(t.unit)}</span>` : ''}</td>${cells}<td class="tnum">${t.avg !== null ? t.avg + '%' : '—'}</td></tr>`;
+    return `${headRow}<tr><td>${curBadge(t)}${escapeHtml(t.name)}${curSub(t) ? `<span class="unit-sub">${escapeHtml(curSub(t))}</span>` : ''}</td>${cells}<td class="tnum">${t.avg !== null ? t.avg + '%' : '—'}</td></tr>`;
   }).join('');
 
   const totalRow = `<tr class="total"><td>전체</td>${points.map(p => `<td class="tnum">${p.pct}%<br>(${p.correct}/${p.total})</td>`).join('')}<td class="tnum">${overallPct}%</td></tr>`;
@@ -5039,10 +5079,10 @@ function renderReportTab() {
   const unitSection = unitBreakdown.length ? `
     <div class="card" data-rkey="unit">
       <h2>단원별 학습성과</h2>
-      <p class="card-sub">교과서 중단원 기준 · 기간 누적</p>
+      <p class="card-sub">교과서 중단원 기준 · 교육과정 단원 순서 · 기간 누적</p>
       ${unitBreakdown.map(u => `
         <div class="unit-row">
-          <div class="unit-name">${escapeHtml(typeGroupLabel(u.unit).title)}${typeGroupLabel(u.unit).caption ? `<span class="unit-sub">${escapeHtml(typeGroupLabel(u.unit).caption)}</span>` : ''}</div>
+          <div class="unit-name">${u.cur ? `<span class="cur-no">${escapeHtml(u.cur.code)}</span>` : ''}${escapeHtml(typeGroupLabel(u.unit).title)}${u.cur ? `<span class="unit-sub">${escapeHtml(curCaption(u.cur, false))}</span>` : (typeGroupLabel(u.unit).caption ? `<span class="unit-sub">${escapeHtml(typeGroupLabel(u.unit).caption)}</span>` : '')}</div>
           <div class="unit-count">${u.total}문항</div>
           <div class="unit-bar-wrap">${buildBarRow(u.pct, u.pct < 70 ? 'var(--warn-dot)' : 'var(--data)')}</div>
           <div class="unit-pct tnum">${u.pct}%</div>
@@ -5205,7 +5245,7 @@ function renderReportTab() {
     </div>` : ''}
     <div class="card" data-rkey="types">
       <h2>유형별 정답률</h2>
-      <p class="card-sub">최근 정답률</p>
+      <p class="card-sub">최근 정답률${typeStats.some(t => t.cur) ? ' · 교육과정 단원 순서 · 번호는 단원-중단원 (예: 2-3 = 2단원의 3번째 중단원)' : ''}</p>
       <div class="type-grid">${typeCards}</div>
     </div>
     ${weakSection}
