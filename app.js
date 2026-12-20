@@ -4761,11 +4761,14 @@ function buildComment(student, points, typeStats, difficulty, unitBreakdown, ret
     const strong = known.filter(t => t.last >= 90).sort((a, b) => b.last - a.last);
     const weak = known.filter(t => t.last < 70).sort((a, b) => a.last - b.last);
     const nameList = arr => arr.map(t => t.name).join(', ');
+    // 본문 첫 문장도 인사말처럼 성을 뺀 이름으로 부름 (예: 임라엘 → 라엘이는, 김지아 → 지아는)
+    const givenE = studentGivenName(student);
+    const nickE = givenE + (hasBatchim(givenE) ? '이' : '');
     const eParts = [];
-    eParts.push(overall >= 90 ? `${josa(name, '은', '는')} 입학테스트에서 전반적으로 탄탄한 기본기를 보여주었습니다.`
-      : overall >= 75 ? `${josa(name, '은', '는')} 입학테스트에서 대체로 안정적인 기본기를 보여주었습니다.`
-      : overall >= 60 ? `${josa(name, '은', '는')} 입학테스트에서 기본 개념은 잡혀 있고, 조금 더 다져가면 좋을 부분도 함께 확인되었습니다.`
-      : `${josa(name, '은', '는')} 입학테스트를 통해 지금 실력의 출발점을 정확히 확인했습니다. 기초부터 차근차근 함께 쌓아가면 충분히 좋아질 수 있습니다.`);
+    eParts.push(overall >= 90 ? `${josa(nickE, '은', '는')} 입학테스트에서 전반적으로 탄탄한 기본기를 보여주었습니다.`
+      : overall >= 75 ? `${josa(nickE, '은', '는')} 입학테스트에서 대체로 안정적인 기본기를 보여주었습니다.`
+      : overall >= 60 ? `${josa(nickE, '은', '는')} 입학테스트에서 기본 개념은 잡혀 있고, 조금 더 다져가면 좋을 부분도 함께 확인되었습니다.`
+      : `${josa(nickE, '은', '는')} 입학테스트를 통해 지금 실력의 출발점을 정확히 확인했습니다. 기초부터 차근차근 함께 쌓아가면 충분히 좋아질 수 있습니다.`);
     if (strong.length) eParts.push(`특히 ${nameList(strong)} 유형은 이미 잘 갖추고 있었습니다.`);
     if (weak.length) eParts.push(`${nameList(weak)} 유형은 입학 후 가장 먼저 함께 다져갈 부분으로 보고 있습니다.`);
     if (!strong.length && !weak.length) eParts.push('유형별로 크게 두드러지는 부분 없이 고르게 확인되었습니다.');
@@ -5326,6 +5329,8 @@ function buildTeacherCommentPrompt(student, points, typeStats, overallPct, class
   const typeLines = typeStats.filter(t => t.last !== null).map(t => `- ${t.name}${t.unit ? `(${t.unit})` : ''}: 최근 ${t.last}%, 기간평균 ${t.avg}%${t.delta !== null ? `, 변화 ${t.delta > 0 ? '+' : ''}${t.delta}%p` : ''}`).join('\n');
   const difficultyLine = difficulty ? `난이도: 전체 평균 ${difficulty.avgAll}/6, 정답 문항 평균 ${difficulty.avgCorrect ?? '—'}, 오답 문항 평균 ${difficulty.avgWrong ?? '—'}` : '';
   if (isEntranceStudent(student)) {
+    const givenP = studentGivenName(student);
+    const nickP = givenP + (hasBatchim(givenP) ? '이' : '');
     const entranceTypeLines = typeStats.filter(t => t.last !== null).map(t => `- ${t.name}${t.unit ? `(${t.unit})` : ''}: ${t.avg}%`).join('\n');
     return `당신은 수학학원 선생님입니다. 아래는 아직 학원에 다니지 않은 신입 예정 학생이 본 "입학테스트" 결과예요. 이 결과를 참고해서, 학부모님께 보여드릴 "선생님 의견"을 선생님이 손수 쓴 편지글처럼 4~6문장으로 써주세요.
 
@@ -5334,6 +5339,7 @@ function buildTeacherCommentPrompt(student, points, typeStats, overallPct, class
 
 [문체]
 - 인사말("안녕하세요" 등)과 자기소개는 앞에 따로 붙으니 쓰지 말고, 바로 본문부터 시작하세요.
+- 학생을 부를 때는 성을 빼고 "${nickP}"라고 부르세요 (예: "${nickP}${hasBatchim(nickP) ? '은' : '는'} 입학테스트에서 …"). 성까지 붙인 이름("${displayName(student.name)}")은 쓰지 마세요.
 - 모든 문장은 "~습니다", "~입니다", "~하겠습니다"처럼 격식 있는 존댓말로 끝내고, "~어요/~에요/~해요"로 끝나는 문장은 쓰지 마세요. 선생님이 직접 쓴 편지처럼 쓰세요.
 - [ ]로 감싼 제목이나 소제목은 절대 쓰지 마세요.
 - 퍼센트(%)는 절대 쓰지 말고, 숫자도 거의 쓰지 마세요. 수준은 모두 말로 풀어서 아이를 분석하는 글로 쓰세요.
