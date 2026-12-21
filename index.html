@@ -224,7 +224,18 @@
           <button type="button" class="btn ghost" id="rsSheetNow">지금 동기화</button>
           <label class="field-hint" style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" id="rsSheetAuto" checked> 열 때마다 자동으로 맞추기</label>
         </div>
+        <div class="inline-form" style="margin-top:6px;">
+          <input type="text" id="rsSheetTab" placeholder="읽을 탭 (비우면 이번 달 탭) 예: 2703월" style="max-width:260px;">
+          <span class="field-hint">"지금 동기화"에서만 써요. 자동 동기화는 늘 이번 달 탭을 읽어요.</span>
+        </div>
         <div id="rsSheetStatus" class="field-hint" style="margin-top:6px;"></div>
+      </div>
+      <div class="admin-only" id="rsPromoteBox" style="margin-top:16px; padding-top:14px; border-top:1px dashed var(--border);">
+        <h3 style="margin:0 0 4px; font-size:15px;">새 학년도: 학년 한 칸씩 올리기</h3>
+        <p class="card-sub">재원 학생의 학년을 한 칸씩 올려요 (초6→중1, 중3→고1, 고3은 졸업 숨김 선택). 학생은 그대로라 <b>채점 기록·재시험·보고서 의견은 모두 남아요</b>. 예전 학년 시험지 기록에는 "학년이 달라요" 경고가 뜨지 않아요. 시험 학년이 따로 있는 학생은 함께 올라가요.
+          <b>순서:</b> ① 여기서 학년 올리기 → ② 위 "지금 동기화"에 새 학기 탭 이름을 적고 반·담당·학교 맞추기.</p>
+        <div class="inline-form"><button type="button" class="btn" id="rsPromoteBtn">학년 올리기 미리보기</button></div>
+        <div id="rsPromotePreview"></div>
       </div>
       <div style="margin-top:16px; padding-top:14px; border-top:1px dashed var(--border);">
         <h3 style="margin:0 0 4px; font-size:15px;">구글 시트 · 엑셀로 명단 올리기</h3>
@@ -596,9 +607,9 @@
 KMMSStore.boot([
   'retest.js?v=25',
   'curriculum.js?v=1',
-  'app.js?v=296',
+  'app.js?v=297',
   'textbook.js?v=18',
-  'roster-import.js?v=3',
+  'roster-import.js?v=4',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
   'cloud.js?v=40',
 ]);
