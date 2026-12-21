@@ -1022,7 +1022,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const examGrade = document.getElementById('stuExamGrade').value.trim();
     if (editingStudentId) {
       const s = state.students.find(x => x.id === editingStudentId);
-      s.name = name; s.grade = grade; s.class = cls; s.teacher = teacher; s.school = school; s.examGrade = examGrade || undefined;
+      s.name = name; s.class = cls; s.teacher = teacher; s.school = school;
+      // 학년은 setStudentGrade 로 바꿔 예전 학년을 남김 (옛 채점 기록에 "학년이 달라요" 경고가 안 뜨게). 시험 학년은 입력한 값 그대로
+      if (typeof setStudentGrade === 'function') setStudentGrade(s, grade); else s.grade = grade;
+      if (!grade) s.grade = '';
+      s.examGrade = examGrade || undefined;
       toast('학생 정보를 수정했어요.');
     } else {
       state.students.push({ id: uid(), name, grade, class: cls, teacher, school, examGrade: examGrade || undefined });
@@ -2022,7 +2026,8 @@ function retestGradeWarn(round, student) {
   const sg = student && (student.examGrade || student.grade);
   const can = window.KMMS && !window.KMMS.demo;
   // 학생 학년과 이 회차의 학년이 다르면(예: 중1 학생이 고1 시험지로 채점돼 있음) 파일과 상관없이 알려 줌
-  if (student && sg && round.grade && sg !== round.grade) {
+  // 단, 학년이 올라가기 전(예전 학년)의 시험지로 채점된 기록은 정상이므로 경고하지 않음
+  if (student && sg && round.grade && sg !== round.grade && !(typeof isPastGradeOf === 'function' && isPastGradeOf(student, round.grade))) {
     return `<div class="field-hint" style="color:#c0392b;font-weight:700;">⚠ ${escapeHtml(student.name)} 학생은 ${escapeHtml(sg)}인데, 이 채점 기록은 <b>${escapeHtml(round.grade)}</b> 시험지(${escapeHtml(roundLabel(round))})예요. 그래서 ${escapeHtml(round.grade)} 재시험지가 나와요. 채점 입력 탭 아래 "학생별 채점 현황"에서 이 회차 기록을 취소하고, ${escapeHtml(sg)} 시험지로 다시 채점하세요.</div>`;
   }
   const bad = fg && ((round.grade && fg !== round.grade) || (sg && fg !== sg));
@@ -3063,7 +3068,9 @@ function populateScoreStudentSelect() {
   // 개별시험지도 한번 배정됐다고 그 학생 하나로 고정해버리지 않고 같은 학년 학생을 전부 보여줌 —
   // 실수로 잘못 배정했을 때 여기서 바로 다른 학생으로 바꿀 수 있게 함(배정된 학생이 기본 선택값)
   // 시험 응시 학년(examGrade)이 따로 설정된 학생은(예: 중3인데 고1 시험지를 보는 경우) 그 학년 기준으로 매칭
-  let eligible = round && round.grade ? state.students.filter(s => (s.examGrade || s.grade) === round.grade) : state.students;
+  // 새 학년으로 올라간 학생도, 올라가기 전 날짜의 예전 학년 시험지에는 그대로 보임 (늦게 채점하거나 기존 채점을 고칠 수 있게)
+  const wasThisGrade = s => typeof isPastGradeOf === 'function' && isPastGradeOf(s, round.grade) && (!s.gradeChangedAt || !round.date || round.date <= s.gradeChangedAt);
+  let eligible = round && round.grade ? state.students.filter(s => (s.examGrade || s.grade) === round.grade || wasThisGrade(s)) : state.students;
   const entrance = !!round && isEntranceRound(round);
   // 입학테스트는 학년이 달라도 입학테스트 반 학생을 전부 보여줌 (학년 등록이 시험지와 달라도 바로 고를 수 있게)
   if (entrance) eligible = state.students;

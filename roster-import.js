@@ -130,7 +130,8 @@ function rsApply() {
       state.students.push(s); added++;
     } else if (x.kind === 'update' && updateExisting) {
       const ex = x.existing;
-      ['school', 'grade', 'class', 'teacher'].forEach(k => { if (x.want[k]) ex[k] = x.want[k]; });
+      ['school', 'class', 'teacher'].forEach(k => { if (x.want[k]) ex[k] = x.want[k]; });
+      if (x.want.grade) setStudentGrade(ex, x.want.grade);   // 예전 학년을 남겨 옛 채점 기록에 경고가 안 뜨게
       if (x.status === 'out' && !ex.hidden) { ex.hidden = true; hid++; }
       if (x.status === 'in' && ex.hidden) delete ex.hidden;
       updated++;
@@ -183,6 +184,9 @@ const RS_SHEET_URL_KEY = 'kmms_sheet_url', RS_SHEET_AUTO_KEY = 'kmms_sheet_auto'
 function rsSheetUrl() { try { return localStorage.getItem(RS_SHEET_URL_KEY) || ''; } catch (e) { return ''; } }
 function rsSheetId(url) { const m = /\/d\/([a-zA-Z0-9_-]{20,})/.exec(String(url || '')); return m ? m[1] : ''; }
 function rsMonthTab(d) { d = d || new Date(); return String(d.getFullYear()).slice(2) + String(d.getMonth() + 1).padStart(2, '0') + '월'; }
+// 읽을 탭: "지금 동기화"는 칸에 적은 탭(예: 새 학기 명단이 미리 만들어 둔 2703월 탭), 자동 동기화는 늘 이번 달 탭
+let rsTabNow = '';
+function rsSheetTab() { return rsTabNow || rsMonthTab(); }
 
 function rsCsvRows(text) {
   const rows = []; let row = [], cell = '', q = false;
@@ -240,13 +244,13 @@ function rsSheetParse(rows) {
 async function rsSheetFetch() {
   const id = rsSheetId(rsSheetUrl());
   if (!id) throw new Error('시트 주소가 없어요.');
-  const url = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(rsMonthTab())}`;
+  const url = `https://docs.google.com/spreadsheets/d/${id}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(rsSheetTab())}`;
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error('시트를 읽지 못했어요 (' + res.status + '). 공유가 "링크가 있는 모든 사용자 보기"인지 확인해 주세요.');
   const text = await res.text();
   if (/^\s*</.test(text)) throw new Error('시트를 읽지 못했어요. 공유 설정(링크가 있는 모든 사용자 보기)을 확인해 주세요.');
   const parsed = rsSheetParse(rsCsvRows(text));
-  if (parsed.active.length < 30) throw new Error(`이번 달(${rsMonthTab()}) 탭에서 재원생을 ${parsed.active.length}명밖에 못 읽었어요. 시트 모양이 바뀌었는지 확인해 주세요.`);
+  if (parsed.active.length < 30) throw new Error(`${rsSheetTab()} 탭에서 재원생을 ${parsed.active.length}명밖에 못 읽었어요. 시트 모양이 바뀌었는지 확인해 주세요.`);
   return parsed;
 }
 
@@ -286,7 +290,7 @@ function rsSheetPlan(parsed) {
 }
 function rsSheetApply(plan) {
   plan.add.forEach(w => state.students.push({ id: uid(), name: w.name, grade: w.grade || '', class: w.class || '', teacher: w.teacher || '', school: w.school || '' }));
-  plan.update.forEach(u => u.changes.forEach(c => { if (c.k === 'hidden') delete u.ex.hidden; else u.ex[c.k] = c.to; }));
+  plan.update.forEach(u => u.changes.forEach(c => { if (c.k === 'hidden') delete u.ex.hidden; else if (c.k === 'grade') setStudentGrade(u.ex, c.to); else u.ex[c.k] = c.to; }));
   plan.hide.forEach(s => { s.hidden = true; });
   if (plan.add.length || plan.update.length || plan.hide.length) { saveState(); try { renderAll(); } catch (e) {} }
 }
@@ -309,13 +313,15 @@ async function rsSheetRun(opt) {
   rsSheetBusy = true;
   try {
     if (window.KMMS && window.KMMS.demo) throw new Error('체험(guest) 모드에서는 동기화하지 않아요.');
-    rsSheetStatus('시트를 읽는 중…');
+    const tabEl = document.getElementById('rsSheetTab');
+    rsTabNow = !opt.auto && tabEl ? tabEl.value.trim() : '';
+    rsSheetStatus(`시트(${rsSheetTab()} 탭)를 읽는 중…`);
     const parsed = await rsSheetFetch();
     const plan = rsSheetPlan(parsed);
     const total = plan.add.length + plan.update.length + plan.hide.length;
     const stamp = () => { try { localStorage.setItem(RS_SHEET_LAST_KEY, new Date().toLocaleString('ko-KR')); } catch (e) {} };
     const lastTxt = () => { try { return localStorage.getItem(RS_SHEET_LAST_KEY) || ''; } catch (e) { return ''; } };
-    if (!total) { stamp(); rsSheetStatus(`시트(${rsMonthTab()})와 이미 같아요 · 재원 ${parsed.active.length}명 · 마지막 확인 ${lastTxt()}`); if (!opt.auto) toast('시트와 이미 같아요.'); return; }
+    if (!total) { stamp(); rsSheetStatus(`시트(${rsSheetTab()})와 이미 같아요 · 재원 ${parsed.active.length}명 · 마지막 확인 ${lastTxt()}`); if (!opt.auto) toast('시트와 이미 같아요.'); return; }
     if (opt.auto) {
       // 자동 반영은 변경이 작을 때만 — 많으면 직접 확인하게 함
       if (plan.add.length > 10 || plan.hide.length > 15 || plan.update.length > 40) {
@@ -324,15 +330,15 @@ async function rsSheetRun(opt) {
         return;
       }
       rsSheetApply(plan); stamp();
-      rsSheetStatus(`자동 동기화 완료 (${rsMonthTab()}): ${rsSheetSummary(plan)} · ${lastTxt()}`);
+      rsSheetStatus(`자동 동기화 완료 (${rsSheetTab()}): ${rsSheetSummary(plan)} · ${lastTxt()}`);
       toast('시트와 학생 명단을 맞췄어요: ' + rsSheetSummary(plan));
       return;
     }
     const lines = rsSheetDetail(plan);
-    const ok = confirm(`시트(${rsMonthTab()})와 비교한 결과예요.\n${rsSheetSummary(plan)}\n\n` + lines.slice(0, 25).join('\n') + (lines.length > 25 ? `\n… 외 ${lines.length - 25}건` : '') + '\n\n이대로 반영할까요?');
+    const ok = confirm(`시트(${rsSheetTab()})와 비교한 결과예요.\n${rsSheetSummary(plan)}\n\n` + lines.slice(0, 25).join('\n') + (lines.length > 25 ? `\n… 외 ${lines.length - 25}건` : '') + '\n\n이대로 반영할까요?');
     if (!ok) { rsSheetStatus('반영하지 않았어요.'); return; }
     rsSheetApply(plan); stamp();
-    rsSheetStatus(`동기화 완료 (${rsMonthTab()}): ${rsSheetSummary(plan)} · ${lastTxt()}`);
+    rsSheetStatus(`동기화 완료 (${rsSheetTab()}): ${rsSheetSummary(plan)} · ${lastTxt()}`);
     toast('시트와 학생 명단을 맞췄어요.');
   } catch (e) {
     console.warn(e);
@@ -368,4 +374,130 @@ document.addEventListener('DOMContentLoaded', () => {
     rsSheetRun({ auto: true });
     setInterval(() => { if (rsSheetUrl() && auto.checked) rsSheetRun({ auto: true }); }, 3 * 60 * 60 * 1000);
   }, 4000);
+});
+
+
+/* ================= 새 학년도: 학년 한 칸씩 올리기 =================
+ * - 학생 id 는 그대로 두고 학년만 바꿈 → 채점 결과·재시험·보고서 의견은 모두 학생 id 에 묶여 있어 그대로 남음
+ * - 바꾸기 전 학년을 학생의 pastGrades 에 남겨 둠 → 예전 학년 시험지로 채점된 옛 기록에 "학년이 달라요(기록 취소하고 다시 채점)" 경고가 뜨지 않음
+ * - 시험 학년(examGrade)이 따로 있는 학생은 같은 칸 수만큼 함께 올림 (예: 중3·시험 고1 → 고1·시험 고2)
+ * - 최근 60일 안에 학년이 이미 바뀐 학생은 기본으로 빼 둠 (두 번 올라가지 않게). 고3 은 "졸업(숨김)"을 고를 수 있음
+ * - 반영 직전에 이 컴퓨터로 학생 명단 전체(id 포함) 백업 파일을 내려받음
+ */
+const RS_GRADE_ORDER = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3'];
+function rsShiftGrade(g, n) {
+  const i = RS_GRADE_ORDER.indexOf(g);
+  if (i < 0) return '';
+  const j = i + n;
+  return j >= 0 && j < RS_GRADE_ORDER.length ? RS_GRADE_ORDER[j] : '';
+}
+function rsTodayIso() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+// 학생 학년을 바꿀 때는 꼭 이 함수를 씀 (시트 동기화·명단 올리기·학생 수정·일괄 올리기 공통). 바뀌었으면 true
+function setStudentGrade(s, ng) {
+  if (!s) return false;
+  ng = String(ng == null ? '' : ng).trim();
+  const old = String(s.grade || '').trim();
+  if (!ng || ng === old) return false;
+  const past = new Set(Array.isArray(s.pastGrades) ? s.pastGrades : []);
+  if (old) past.add(old);
+  if (s.examGrade) past.add(s.examGrade);
+  const d = RS_GRADE_ORDER.indexOf(ng) - RS_GRADE_ORDER.indexOf(old);
+  if (s.examGrade && RS_GRADE_ORDER.includes(old) && RS_GRADE_ORDER.includes(ng) && d > 0) {
+    const eg = rsShiftGrade(s.examGrade, d);
+    if (!eg || eg === ng) delete s.examGrade; else s.examGrade = eg;
+  }
+  s.grade = ng;
+  past.delete(s.examGrade || s.grade);   // 지금 시험 보는 학년만 뺌 (예전 시험 학년이 지금 학년과 같아도 남겨야 옛 기록 경고가 안 뜸)
+  if (past.size) s.pastGrades = [...past]; else delete s.pastGrades;
+  s.gradeChangedAt = rsTodayIso();
+  return true;
+}
+// 이 학생이 예전에 다녔던 학년인지 (옛 채점 기록의 학년이 지금 학년과 달라도 정상인 경우)
+function isPastGradeOf(s, g) { return !!(s && g && Array.isArray(s.pastGrades) && s.pastGrades.includes(g)); }
+
+function rsPromotePlan() {
+  const today = new Date(rsTodayIso() + 'T00:00:00').getTime();
+  return state.students
+    .filter(s => s && !s.hidden && !s.deleted && !(typeof isEntranceStudent === 'function' && isEntranceStudent(s)))
+    .map(s => {
+      const from = s.grade || '';
+      const known = RS_GRADE_ORDER.includes(from);
+      const to = known ? rsShiftGrade(from, 1) : '';
+      const recent = s.gradeChangedAt && (today - new Date(s.gradeChangedAt + 'T00:00:00').getTime()) < 60 * 86400000;
+      let kind = 'up', note = '';
+      if (!known) { kind = 'skip'; note = '학년을 알 수 없어 건너뜀'; }
+      else if (!to) { kind = 'grad'; note = '졸업 — 체크하면 숨김(퇴원) 처리'; }
+      else if (from[0] !== to[0]) note = '학교급이 바뀜 — 학교는 비워 두고 시트 동기화로 채움';
+      if (recent && kind !== 'skip') note = `최근(${s.gradeChangedAt})에 학년이 이미 바뀜 — 두 번 올리지 않게 기본 해제` + (note ? ' · ' + note : '');
+      const eg = s.examGrade && to ? (rsShiftGrade(s.examGrade, 1) || '') : '';
+      return { s, from, to, kind, note, checked: kind === 'up' && !recent, examTo: eg && eg !== to ? eg : '' };
+    })
+    .sort((a, b) => RS_GRADE_ORDER.indexOf(a.from) - RS_GRADE_ORDER.indexOf(b.from) || String(a.s.class || '').localeCompare(String(b.s.class || '')) || a.s.name.localeCompare(b.s.name));
+}
+
+function rsPromoteRender() {
+  const box = document.getElementById('rsPromotePreview');
+  if (!box) return;
+  const plan = rsPromotePlan();
+  rsState.promote = plan;
+  const rows = plan.map((x, i) => `<tr${x.kind === 'skip' ? ' style="opacity:0.5;"' : ''}>
+      <td><input type="checkbox" data-pr="${i}"${x.checked ? ' checked' : ''}${x.kind === 'skip' ? ' disabled' : ''}></td>
+      <td>${escapeHtml(x.s.name)}</td><td>${escapeHtml(x.s.class || '-')}</td>
+      <td>${escapeHtml(x.from || '-')}${x.s.examGrade ? `<br><span class="type-unit-caption">시험 ${escapeHtml(x.s.examGrade)}</span>` : ''}</td>
+      <td><b>${x.kind === 'grad' ? '졸업' : escapeHtml(x.to || '-')}</b>${x.s.examGrade && x.kind === 'up' ? `<br><span class="type-unit-caption">시험 ${escapeHtml(x.examTo || '(학년과 같음)')}</span>` : ''}</td>
+      <td style="font-size:12px;">${escapeHtml(x.note)}</td></tr>`).join('');
+  box.innerHTML = `
+    <p class="field-hint" style="margin-top:10px;">숨김(퇴원)·입학테스트 학생은 빠져 있어요. 체크한 학생만 바뀌어요. 채점 기록·재시험·보고서 의견은 학생에 그대로 붙어 있어요.</p>
+    <div class="table-wrap" style="max-height:420px; overflow:auto;">
+      <table class="report-table"><thead><tr><th><input type="checkbox" id="rsPrAll"></th><th>이름</th><th>반</th><th>지금</th><th>바뀔 학년</th><th>참고</th></tr></thead><tbody>${rows || '<tr><td colspan="6">올릴 학생이 없어요.</td></tr>'}</tbody></table>
+    </div>
+    ${plan.length ? `<div class="inline-form" style="margin-top:10px;">
+      <button type="button" class="btn primary" id="rsPrApply">체크한 학생 학년 올리기</button>
+      <button type="button" class="btn ghost" id="rsPrCancel">닫기</button>
+      <span class="field-hint" id="rsPrCount"></span>
+    </div>` : ''}`;
+  const count = () => { const n = plan.filter(x => x.checked).length; const el = document.getElementById('rsPrCount'); if (el) el.textContent = `${n}명 선택됨`; };
+  box.querySelectorAll('[data-pr]').forEach(cb => cb.addEventListener('change', () => { plan[+cb.dataset.pr].checked = cb.checked; count(); }));
+  const all = document.getElementById('rsPrAll');
+  if (all) all.addEventListener('change', () => { box.querySelectorAll('[data-pr]').forEach(cb => { if (cb.disabled) return; const x = plan[+cb.dataset.pr]; if (x.kind === 'grad') return; cb.checked = all.checked; x.checked = all.checked; }); count(); });
+  const ap = document.getElementById('rsPrApply');
+  if (ap) {
+    ap.addEventListener('click', rsPromoteApply);
+    document.getElementById('rsPrCancel').addEventListener('click', () => { rsState.promote = null; box.innerHTML = ''; });
+  }
+  count();
+}
+
+function rsPromoteBackup() {
+  const blob = new Blob([JSON.stringify(state.students, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `KMMS_학생명단_학년올리기전_${rsTodayIso()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function rsPromoteApply() {
+  const plan = (rsState.promote || []).filter(x => x.checked && x.kind !== 'skip');
+  if (!plan.length) { toast('체크한 학생이 없어요.'); return; }
+  if (window.KMMS && window.KMMS.demo) { toast('체험(guest) 모드에서는 바꾸지 않아요.'); return; }
+  const up = plan.filter(x => x.kind === 'up').length, grad = plan.filter(x => x.kind === 'grad').length;
+  if (!confirm(`학년 올리기: ${up}명${grad ? ` · 졸업(숨김) ${grad}명` : ''}\n\n채점 기록은 그대로 남아요. 반영 직전에 지금 학생 명단 백업 파일을 내려받아요.\n이대로 반영할까요?`)) return;
+  rsPromoteBackup();
+  plan.forEach(x => {
+    if (x.kind === 'grad') { x.s.hidden = true; return; }
+    const levelChange = x.from[0] !== x.to[0];
+    if (setStudentGrade(x.s, x.to) && levelChange) x.s.school = '';
+  });
+  saveState();
+  try { renderAll(); } catch (e) {}
+  rsState.promote = null;
+  const box = document.getElementById('rsPromotePreview'); if (box) box.innerHTML = '';
+  toast(`학년을 올렸어요 (${up}명${grad ? ' · 졸업 숨김 ' + grad + '명' : ''}). 이제 시트 동기화로 반·담당·학교를 맞춰 주세요.`);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('rsPromoteBtn');
+  if (btn) btn.addEventListener('click', rsPromoteRender);
 });
