@@ -212,27 +212,30 @@ function rsSheetParse(rows) {
   const person = (r, c) => {
     const name = cell(r, c), sg = cell(r, c + 1);
     if (!name || !sg || name.length > 8 || !/[가-힣]/.test(name)) return null;
-    if (sg === '예비고1') return { name, school: '', grade: '고1' };
+    // 예비중1·예비고1 (아직 학교가 정해지지 않음) → 학교 없이 중1·고1
+    const pre = /^예비\s*(초|중|고)(\d)$/.exec(sg);
+    if (pre) return { name, school: '', grade: pre[1] + pre[2] };
     const m = /^(.*?)(초|중|고)(\d)$/.exec(sg);
     return m ? { name, school: m[1] + m[2], grade: m[2] + m[3] } : null;
   };
   const active = [], gone = [];
-  let lastEnd = 0;
-  heads.slice(0, 2).forEach(h => {
-    const g = groups(h);
-    let r = h + 2;
-    for (; r < rows.length && !/^현행/.test(cell(r, 1)); r++) {
-      g.forEach(x => { const p = person(r, x.c); if (p) active.push({ ...p, class: x.cls, teacher: x.teacher, status: 'in' }); });
-    }
-    lastEnd = r;
-  });
-  // 퇴원생: 두 번째 블록 아래쪽의 번호 없는 줄들 (같은 칸 배치)
-  // (재원 총인원 숫자만 덩그러니 있는 줄 아래부터가 퇴원생 — "등원 예정·미정" 칸의 학생은 퇴원생이 아니므로 건너뜀. 못 찾으면 8줄 아래부터)
-  let leaverStart = lastEnd + 8;
-  for (let r = lastEnd + 1; r < rows.length; r++) {
+  const blocks = heads.slice(0, 2);
+  // 퇴원생 구역: 두 번째 블록 아래, 재원 총인원 숫자만 덩그러니 있는 줄(예: 82) 바로 아래부터 (시트에서 빨간 글씨 구역). 못 찾으면 끝까지 퇴원 없음
+  let leaverStart = rows.length;
+  for (let r = blocks[1] + 2; r < rows.length; r++) {
     const filled = (rows[r] || []).filter(x => String(x).trim()).length;
     if (filled === 1 && /^\d{2,3}$/.test(cell(r, 1))) { leaverStart = r + 1; break; }
   }
+  // 재원: 각 블록에서 맨 앞 칸에 번호가 있는 줄만 (반 명단 + "등원 예정" 줄). 번호 없는 "등원 미정" 줄과 퇴원 구역은 뺌
+  // (예전 탭의 "현행/선행" 교재 줄도 번호는 있지만 학년 칸이 없어 사람으로 읽히지 않음)
+  blocks.forEach((h, bi) => {
+    const g = groups(h);
+    const end = Math.min(bi + 1 < blocks.length ? blocks[bi + 1] : rows.length, leaverStart);
+    for (let r = h + 2; r < end; r++) {
+      if (!/^\d+$/.test(cell(r, 0))) continue;
+      g.forEach(x => { const p = person(r, x.c); if (p) active.push({ ...p, class: x.cls, teacher: x.teacher, status: 'in' }); });
+    }
+  });
   for (let r = leaverStart; r < rows.length; r++) {
     const c0 = cell(r, 0);
     if (/^\d+$/.test(c0) || /^등원/.test(c0)) continue;
