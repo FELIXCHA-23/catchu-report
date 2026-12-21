@@ -722,6 +722,11 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 .es-table td[data-es-cell] { min-width: 150px; }
 .es-table td[data-es-cell].es-hot { outline: 2px dashed var(--brand-red); background: #fdeef1; }
 .es-name { white-space: nowrap; }
+/* 데일리테스트 반별 시험지 칸: 한 반에 여러 장 */
+.es-table td[data-dc-cell] { min-width: 320px; }
+.es-table td[data-dc-cell].es-hot { outline: 2px dashed var(--brand-red); background: #fdeef1; }
+.es-paper { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px dashed var(--border); }
+.es-paper:last-of-type { border-bottom: 0; }
 @media (max-width: 700px) { .landing-buttons { grid-template-columns: 1fr; } }
 
 /* 보고서 "보완이 필요한 문항": 문항 머리글은 한 줄, 문제 그림은 두 칸으로 나란히 (좁은 화면에서는 한 칸) */
@@ -788,3 +793,6 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 table.report-table tr.cur-head td { text-align: left; font-size: 12px; font-weight: 700; color: var(--ink-soft); background: var(--surface-page); padding-top: 6px; padding-bottom: 6px; }
 .ent-type .cur-no { min-width: 0; margin-right: 4px; font-size: 10px; line-height: 14px; }
 .unit-name .unit-sub { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+
+/* 학생 관리: 담당 선생님 · 반 별 묶음 제목 줄 */
+.student-group-row td { background: #f6f6f4; font-size: 13px; padding-top: 10px; }

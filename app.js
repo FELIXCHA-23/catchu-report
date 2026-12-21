@@ -577,7 +577,7 @@ let pendingDifficulty = null;
 let pendingCompetency = null;
 let pendingTerms = null;
 let pendingAnswers = null;
-let pendingElemExtras = null;   // 캐치유테스트 초등: 학생 칸에서 올린 시험지를 그 학생의 개별 회차로 저장할 때 쓰는 값
+let pendingElemExtras = null;   // 데일리테스트: 반 칸에서 올린 시험지를 그 반의 데일리 회차로(dailyClass), 예전 방식은 학생 개별 회차로 저장할 때 쓰는 값
 // 채점 입력에서 마지막으로 저장한 학생 — 재시험 탭으로 넘어갔을 때 그 학생이 바로 선택되어 있게 씀
 let lastScoredStudentId = null;
 
@@ -935,7 +935,24 @@ function renderStudents() {
   } else if (!filtered.length) {
     wrap.innerHTML = `<div class="empty-state">${query.trim() ? '검색 결과가 없어요.' : '해당 선생님 담당 학생이 없어요.'}</div>`;
   } else {
-    const rows = filtered.map(s => `
+    // 정렬: 담당 선생님 → 반 → 이름 (기본), 반 → 이름, 이름순, 등록순. 담당·반 별 보기에서는 묶음마다 제목 줄을 넣음
+    const sortMode = (document.getElementById('studentSortSel') || {}).value || 'teacher';
+    try { localStorage.setItem('kmms_student_sort', sortMode); } catch (e) {}
+    const byName = (x, y) => (x.name || '').localeCompare(y.name || '', 'ko');
+    const tKey = s => { const i = TEACHER_OPTIONS.indexOf(s.teacher); return i === -1 ? TEACHER_OPTIONS.length : i; };
+    const cmpClass = (x, y) => classSortKey(x.class) - classSortKey(y.class) || (x.class || '').localeCompare(y.class || '', 'ko');
+    const sorted = sortMode === 'added' ? filtered.slice()
+      : sortMode === 'name' ? filtered.slice().sort(byName)
+      : sortMode === 'class' ? filtered.slice().sort((x, y) => cmpClass(x, y) || byName(x, y))
+      : filtered.slice().sort((x, y) => tKey(x) - tKey(y) || (x.teacher || '').localeCompare(y.teacher || '', 'ko') || cmpClass(x, y) || byName(x, y));
+    const groupOf = s => sortMode === 'teacher' ? `${s.teacher || '담당 없음'} · ${s.class || '반 없음'}` : sortMode === 'class' ? (s.class || '반 없음') : '';
+    const groupCount = new Map(); sorted.forEach(s => { const g = groupOf(s); groupCount.set(g, (groupCount.get(g) || 0) + 1); });
+    let lastGroup = null;
+    const rows = sorted.map(s => {
+      const g = groupOf(s);
+      const head = g && g !== lastGroup ? `<tr class="student-group-row"><td colspan="5"><b>${escapeHtml(g)}</b> <span class="field-hint">${groupCount.get(g)}명</span></td></tr>` : '';
+      lastGroup = g;
+      return head + `
       <tr${s.hidden ? ' style="opacity:0.55;"' : ''}>
         <td>${escapeHtml(s.name)}${s.hidden ? ' <span class="badge watch" style="font-size:11px;">숨김(퇴원)</span>' : ''}${s.school ? `<br><span class="type-unit-caption">${escapeHtml(s.school)}</span>` : ''}</td>
         <td>${escapeHtml(s.grade || '-')}${s.examGrade ? `<br><span class="type-unit-caption">시험 ${escapeHtml(s.examGrade)}</span>` : ''}</td>
@@ -947,7 +964,7 @@ function renderStudents() {
           ${s.hidden ? `<button class="icon-btn" data-unhide-student="${s.id}">복구</button>` : `<button class="icon-btn" data-hide-student="${s.id}" title="퇴원생 등을 목록에서 숨겨요 (기록은 그대로 남아요)">숨김</button>`}
           <button class="icon-btn" data-del-student="${s.id}">삭제</button>
         </td>
-      </tr>`).join('');
+      </tr>`; }).join('');
     wrap.innerHTML = `<table class="data-table"><thead><tr><th>이름</th><th>학년</th><th>반</th><th>담당 선생님</th><th>관리</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
   wrap.querySelectorAll('[data-del-student]').forEach(b => b.addEventListener('click', () => {
@@ -1361,7 +1378,7 @@ function elemSlotRound(studentId, info, n) {
 function elemRoundsFor(student) {
   const g = student && (student.examGrade || student.grade);
   const mine = r => roundOwnerId(r) === (student && student.id);
-  return scopedRounds().filter(r => { const o = roundOwnerId(r); return o ? mine(r) : (!!g && r.grade === g); })
+  return scopedRounds().filter(r => { if (r.dailyClass) return !!student && r.dailyClass === student.class; const o = roundOwnerId(r); return o ? mine(r) : (!!g && r.grade === g); })
     .sort((x, y) => (mine(y) - mine(x)) || (y.date || '').localeCompare(x.date || '') || ((y.session || 0) - (x.session || 0)));
 }
 function esCell(r, s, n, kind) {
@@ -1377,22 +1394,60 @@ function esCell(r, s, n, kind) {
   if (kind === 'retest' && !(r && r.types && r.types.length)) return `<td ${attr}><span class="field-hint">본시험지 먼저</span></td>`;
   return `<td ${attr}><span class="ws-badge ws-no">✗ 없음</span> ${can ? '<button type="button" class="icon-btn" data-es-up>올리기</button>' : ''}${kind === 'main' && r && r.types && r.types.length ? ` <button type="button" class="icon-btn" data-es-score="${s.id}" data-n="${n}">채점</button>` : ''}</td>`;
 }
+/* ===== 데일리테스트: 반별 시험지 업로드 현황 (날짜별, 한 반에 여러 장, 재시험지 없음) =====
+ * 같은 반은 같은 시험지를 보므로 학생마다가 아니라 반마다 올림. 올리면 AI가 유형을 분류해서
+ * 그 반의 데일리 회차로 저장함: round = { daily: true, dailyClass: '반 이름', date, grade, types, ... }
+ * 채점은 아래 채점 입력에서 그 반 학생을 골라서 하고, 보고서에는 기록용으로 들어감 */
+let esDate = '';   // 현황판에서 보고 있는 날짜 (비면 오늘)
+function esDateNow() { return esDate || toISODate(new Date()); }
+function esShiftDate(n) {
+  const d = new Date(esDateNow() + 'T00:00:00');
+  do { d.setDate(d.getDate() + n); } while (d.getDay() === 0 || d.getDay() === 6);   // 주말은 건너뜀
+  esDate = toISODate(d);
+}
+function dailyClassRounds(cls, date) {
+  return state.rounds.filter(r => isDailyRound(r) && r.dailyClass === cls && !r.retestOnly && (!date || r.date === date))
+    .sort((x, y) => (x.date || '').localeCompare(y.date || '') || (x.session || 0) - (y.session || 0));
+}
+// 반 학년: 그 반 학생들의 (시험)학년 중 가장 많은 것
+function dailyClassGrade(cls) {
+  const cnt = {};
+  state.students.filter(s => !s.hidden && s.class === cls).forEach(s => { const g = s.examGrade || s.grade; if (g) cnt[g] = (cnt[g] || 0) + 1; });
+  return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || '';
+}
+function dailyClassGroups() {
+  const kids = filterByCurrentTeacher(state.students).filter(s => s.class);
+  const by = new Map();
+  kids.forEach(s => { if (!by.has(s.class)) by.set(s.class, []); by.get(s.class).push(s); });
+  return [...by.entries()].map(([cls, list]) => ({ cls, list: list.sort((x, y) => (x.name || '').localeCompare(y.name || '', 'ko')), teacher: list[0].teacher || '' }))
+    .sort((x, y) => (x.teacher || '힣').localeCompare(y.teacher || '힣', 'ko') || classSortKey(x.cls) - classSortKey(y.cls) || x.cls.localeCompare(y.cls, 'ko'));
+}
 function renderElemStatus() {
   const card = document.getElementById('elemStatusCard');
   if (!card) return;
   if (appScope() !== 'elem') { card.style.display = 'none'; return; }
   card.style.display = '';
-  const info = elemWeekInfo();
-  document.getElementById('esLabel').textContent = info.label + (elemWeekOffset === 0 ? ' (이번 주)' : '');
-  const kids = filterByCurrentTeacher(state.students).slice()
-    .sort((x, y) => classSortKey(x.class) - classSortKey(y.class) || (x.class || '').localeCompare(y.class || '', 'ko') || (x.name || '').localeCompare(y.name || '', 'ko'));
+  const date = esDateNow();
+  document.getElementById('esLabel').textContent = `${shortDate(date)} (${weekdayKo(date)})` + (date === toISODate(new Date()) ? ' · 오늘' : '');
+  const can = window.KMMS && !window.KMMS.demo;
+  const groups = dailyClassGroups();
   const body = document.getElementById('esBody');
-  if (!kids.length) { body.innerHTML = '<div class="field-hint">초등·중등 학생이 없어요. 학생 관리에서 학생을 등록하세요 (학년이 초등·중등이면 여기에 나와요).</div>'; return; }
-  const rows = kids.map(s => `<tr><td class="es-name"><b>${escapeHtml(s.name)}</b> <span class="field-hint">${escapeHtml(s.examGrade || s.grade || '')}${s.class ? ' · ' + escapeHtml(s.class) : ''}</span></td>
-    ${[1, 2].map(n => { const r = elemSlotRound(s.id, info, n); return esCell(r, s, n, 'main') + esCell(r, s, n, 'retest'); }).join('')}</tr>`).join('');
-  body.innerHTML = `<div class="table-wrap"><table class="data-table es-table"><thead>
-    <tr><th rowspan="2">학생</th><th colspan="2">${escapeHtml(info.label)} 1회</th><th colspan="2">${escapeHtml(info.label)} 2회</th></tr>
-    <tr><th>본시험지</th><th>재시험지</th><th>본시험지</th><th>재시험지</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  if (!groups.length) { body.innerHTML = '<div class="field-hint">초등·중등 반 학생이 없어요. 학생 관리에서 학생의 반을 정해 주세요.</div>'; return; }
+  const scored = r => state.results.filter(x => x.roundId === r.id).length;
+  const paper = (r, n, size) => `<div class="es-paper" data-round="${r.id}">
+      <b>${n}번</b> <span class="field-hint">${escapeHtml(r.title || '')}</span>
+      ${r.types && r.types.length ? `<span class="ws-badge ws-ok">유형 ${r.types.length}개</span>` : '<span class="ws-badge ws-no">유형 분류 전</span>'}
+      ${r.examPath ? `<a href="#" data-exam-open="${r.id}">보기</a>` : ''}${uploadWhoHtml(r, 'main')}
+      <span class="field-hint">채점 ${scored(r)}/${size}명</span>
+      ${r.types && r.types.length ? `<button type="button" class="icon-btn" data-dc-score="${r.id}">채점</button>` : ''}
+      ${can ? `<button type="button" class="icon-btn ws-del" data-dc-del="${r.id}" title="잘못 올렸을 때 지워요 (채점 기록이 있으면 파일만 지워요)">삭제</button>` : ''}</div>`;
+  body.innerHTML = `<div class="table-wrap"><table class="data-table es-table"><thead><tr><th>반 · 담당</th><th>학생</th><th>${escapeHtml(shortDate(date))} 시험지 (여러 장 가능)</th></tr></thead><tbody>
+    ${groups.map(gp => { const rs = dailyClassRounds(gp.cls, date); return `<tr>
+      <td class="es-name"><b>${escapeHtml(gp.cls)}</b><br><span class="field-hint">${escapeHtml(gp.teacher || '담당 없음')} · ${escapeHtml(dailyClassGrade(gp.cls) || '')}</span></td>
+      <td style="font-size:12px;">${gp.list.map(s => escapeHtml(s.name)).join(', ')} <span class="field-hint">(${gp.list.length}명)</span></td>
+      <td data-dc-cell data-dc-class="${escapeHtml(gp.cls)}">${rs.map((r, i) => paper(r, i + 1, gp.list.length)).join('') || '<span class="ws-badge ws-no">✗ 없음</span>'}
+        ${can ? ' <button type="button" class="icon-btn" data-dc-up>올리기</button>' : ''}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
 }
 // 쌍둥이·형제처럼 같은 시험지를 보는 학생: 파일 이름에 이름(성 뺀 두 글자 이상)이 들어 있는 다른 초등 학생 (예: "…문제지 우리두리.pdf" → 임우리·임두리)
 function elemNamedSiblings(s, fileName) {
@@ -1537,51 +1592,116 @@ async function elemHandleFile(sid, n, kind, file) {
     }
   }
 }
+// 데일리 시험지 올리기: 여러 파일을 차례로 하나씩 AI 유형 분류 → 그 반의 데일리 회차로 저장 (분석은 한 번에 하나씩만 돌아서 줄을 세움)
+const dailyQueue = [];
+let dailyQueueBusy = false;
+function dailyEnqueue(cls, files) {
+  if (!window.KMMS) { toast('로그인한 뒤에 올릴 수 있어요.'); return; }
+  if (window.KMMS.demo) { toast('체험(guest) 모드에서는 시험지를 올릴 수 없어요.'); return; }
+  const ok = [...files].filter(f => /^(application\/pdf|image\/)/.test(f.type) && f.size <= 20 * 1024 * 1024);
+  if (ok.length < files.length) toast('PDF·사진(20MB 이하)만 올려요. 나머지 파일은 건너뛰어요.');
+  const date = esDateNow();
+  ok.forEach(file => dailyQueue.push({ cls, file, date }));
+  if (ok.length) toast(`${cls} 시험지 ${ok.length}개를 차례로 올리고 유형을 분류해요.`);
+  dailyRunQueue();
+}
+async function dailyRunQueue() {
+  if (dailyQueueBusy) return;
+  dailyQueueBusy = true;
+  try {
+    while (dailyQueue.length) {
+      const job = dailyQueue.shift();
+      try { await dailyUploadOne(job); } catch (e) { console.warn(e); toast('시험지를 올리지 못했어요: ' + (e.message || e)); }
+      renderElemStatus();
+    }
+  } finally { dailyQueueBusy = false; }
+}
+async function dailyUploadOne({ cls, file, date }) {
+  const grade = dailyClassGrade(cls);
+  if (!grade) { toast(`${cls} 반 학생의 학년을 알 수 없어요.`); return; }
+  const n = dailyClassRounds(cls, date).length + 1;
+  const title = `${shortDate(date)} ${cls} ${n}번`;
+  const dataUrl = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(file); });
+  const finfo = await describeFile({ name: file.name, dataUrl });
+  // 같은 날 다른 반에 똑같은 시험지가 이미 분류돼 있으면 그 분석을 그대로 씀 (AI 분석 없이)
+  if (finfo && finfo.types && Object.keys(finfo.types).length >= 5) {
+    const twin = state.rounds.filter(r => isDailyRound(r) && r.dailyClass && r.date === date && r.grade === grade && r.types && r.types.length && r.mainInfo && r.mainInfo.types)
+      .find(r => { const tr = typeRatio(finfo.types, r.mainInfo.types); return tr.n >= 5 && tr.ratio >= 0.9; });
+    if (twin) {
+      const nr = { id: uid(), date, grade, title, daily: true, dailyClass: cls, session: n };
+      copyRoundAnalysis(twin, nr);
+      nr.mainInfo = finfo; if (finfo.range) nr.examRange = String(finfo.range);
+      state.rounds.push(nr); saveState();
+      await window.KMMS.uploadExam(nr, { name: file.name, dataUrl });
+      toast(`${twin.dailyClass} 반과 같은 시험지라서 유형 분류를 그대로 썼어요.`);
+      return;
+    }
+  }
+  // 처음 보는 시험지: AI가 유형을 분류하고 자동으로 회차 저장 (저장 때 이 반의 데일리 회차로 붙음 — roundForm submit 의 dailyClass)
+  const before = new Set(state.rounds.map(r => r.id));
+  await startMainExamAnalysis(file, grade, { statusId: 'esAnalyzeStatus', elem: { dailyClass: cls, grade, date, title, session: n } });
+  // 분석·저장이 끝날 때까지 기다린 뒤 다음 파일로 (최대 3분)
+  for (let k = 0; k < 180; k++) {
+    await new Promise(res => setTimeout(res, 1000));
+    const made = state.rounds.find(r => !before.has(r.id) && r.dailyClass === cls && r.date === date);
+    const btn = document.getElementById('aiAnalyzeBtn');
+    if (made) return;
+    if (k > 5 && btn && !btn.disabled && !pendingElemExtras) { toast(`${file.name}: 유형 분류를 끝내지 못했어요. 시험지 탭에서 확인해 주세요.`); return; }
+  }
+}
 document.addEventListener('DOMContentLoaded', () => {
   const card = document.getElementById('elemStatusCard');
   if (!card) return;
-  const go = n => { elemWeekOffset = n; renderElemStatus(); };
-  document.getElementById('esPrev').addEventListener('click', () => go(elemWeekOffset - 1));
-  document.getElementById('esNext').addEventListener('click', () => go(elemWeekOffset + 1));
+  const go = n => { if (n === 0) esDate = ''; else esShiftDate(n); renderElemStatus(); };
+  document.getElementById('esPrev').addEventListener('click', () => go(-1));
+  document.getElementById('esNext').addEventListener('click', () => go(1));
   document.getElementById('esToday').addEventListener('click', () => go(0));
   const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  card.addEventListener('dragover', e => { const c = e.target.closest('[data-es-cell]'); if (c && hasFiles(e)) { e.preventDefault(); c.classList.add('es-hot'); } });
-  card.addEventListener('dragleave', e => { const c = e.target.closest('[data-es-cell]'); if (c) c.classList.remove('es-hot'); });
+  card.addEventListener('dragover', e => { const c = e.target.closest('[data-dc-cell]'); if (c && hasFiles(e)) { e.preventDefault(); c.classList.add('es-hot'); } });
+  card.addEventListener('dragleave', e => { const c = e.target.closest('[data-dc-cell]'); if (c) c.classList.remove('es-hot'); });
   card.addEventListener('drop', e => {
-    const c = e.target.closest('[data-es-cell]');
     if (!hasFiles(e)) return;
     e.preventDefault();
-    if (!c) { toast('올릴 칸(학생·회차) 위에 파일을 놓아 주세요.'); return; }
+    const c = e.target.closest('[data-dc-cell]');
+    if (!c) { toast('올릴 반 줄의 시험지 칸 위에 파일을 놓아 주세요.'); return; }
     c.classList.remove('es-hot');
-    const files = e.dataTransfer.files;
-    if (files.length > 1) toast('한 번에 한 파일씩 올려 주세요. 첫 번째 파일만 올려요.');
-    elemHandleFile(c.dataset.esSid, +c.dataset.esN, c.dataset.esKind, files[0]);
+    dailyEnqueue(c.dataset.dcClass, e.dataTransfer.files);
   });
   card.addEventListener('click', e => {
-    const up = e.target.closest('[data-es-up]');
+    const up = e.target.closest('[data-dc-up]');
     if (up) {
-      const c = up.closest('[data-es-cell]');
+      const c = up.closest('[data-dc-cell]');
       const input = document.createElement('input');
-      input.type = 'file'; input.accept = 'application/pdf,image/*';
-      input.onchange = () => { if (input.files[0]) elemHandleFile(c.dataset.esSid, +c.dataset.esN, c.dataset.esKind, input.files[0]); };
+      input.type = 'file'; input.accept = 'application/pdf,image/*'; input.multiple = true;
+      input.onchange = () => { if (input.files.length) dailyEnqueue(c.dataset.dcClass, input.files); };
       input.click();
       return;
     }
-    const del = e.target.closest('[data-es-del]');
+    const del = e.target.closest('[data-dc-del]');
     if (del) {
-      const r = state.rounds.find(x => x.id === del.dataset.esDel);
+      const r = state.rounds.find(x => x.id === del.dataset.dcDel);
       if (!r || !window.KMMS) return;
-      const nm = del.dataset.kind === 'main' ? '본시험지' : '재시험지';
-      if (!confirm(`${roundLabel(r)}의 ${nm} 파일을 삭제할까요?\n(잘못 올렸을 때 지우는 용도예요. 삭제 후 다시 올릴 수 있어요.)`)) return;
-      window.KMMS.deleteFile(r, del.dataset.kind);
+      const n = state.results.filter(x => x.roundId === r.id).length;
+      if (n) {
+        if (!confirm(`${r.title || roundLabel(r)}에는 채점 기록이 ${n}명 있어요. 채점 기록은 남기고 시험지 파일만 지울까요?`)) return;
+        window.KMMS.deleteFile(r, 'main');
+        return;
+      }
+      if (!confirm(`${r.title || roundLabel(r)} 시험지를 지울까요? (아직 채점 기록이 없어요)`)) return;
+      if (r.examPath) window.KMMS.deleteFile(r, 'main');
+      state.rounds = state.rounds.filter(x => x.id !== r.id);
+      saveState(); renderAll();
       return;
     }
-    const sc = e.target.closest('[data-es-score]');
+    const sc = e.target.closest('[data-dc-score]');
     if (sc) {
+      const r = state.rounds.find(x => x.id === sc.dataset.dcScore);
+      if (!r) return;
       const ssel = document.getElementById('scoreStudentSel'), rsel = document.getElementById('scoreRoundSel');
-      ssel.value = sc.dataset.esScore; ssel.dispatchEvent(new Event('change'));
-      const r = elemSlotRound(sc.dataset.esScore, elemWeekInfo(), +sc.dataset.n);
-      if (r) { rsel.value = r.id; rsel.dispatchEvent(new Event('change')); }
+      const first = [...ssel.options].map(o => state.students.find(s => s.id === o.value)).find(s => s && s.class === r.dailyClass && !state.results.some(x => x.roundId === r.id && x.studentId === s.id))
+        || state.students.find(s => !s.hidden && s.class === r.dailyClass);
+      if (first) { ssel.value = first.id; ssel.dispatchEvent(new Event('change')); }
+      rsel.value = r.id; rsel.dispatchEvent(new Event('change'));
       const mc = document.getElementById('scoreMainCard'); if (mc) mc.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   });
@@ -2744,7 +2864,8 @@ document.addEventListener('DOMContentLoaded', () => {
       savedRound = r;
     } else {
       savedRound = { id: uid(), date, grade, total, types, title: title || undefined, examFile: storableExamFile(pendingExamFile), difficulty: finalDifficulty || undefined, competency: mergedCompetency || undefined, terms: pendingTerms || undefined, answers: pendingAnswers || undefined };
-      if (ex) Object.assign(savedRound, { individual: true, studentId: ex.studentId, week: ex.week, session: ex.session, elem: true });
+      if (ex && ex.dailyClass) Object.assign(savedRound, { daily: true, dailyClass: ex.dailyClass, session: ex.session });   // 데일리테스트 반 시험지
+      else if (ex) Object.assign(savedRound, { individual: true, studentId: ex.studentId, week: ex.week, session: ex.session, elem: true });
       tagRoundForScope(savedRound);
       state.rounds.push(savedRound);
       const rtInfoless = !ex && state.rounds.some(x => x.retestOnly && x.grade === savedRound.grade && x.retestPath && !(x.retestInfo && x.retestInfo.types && Object.keys(x.retestInfo.types).length >= 5));
@@ -2772,7 +2893,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const info = mainFileForInfo ? await describeFile(mainFileForInfo) : null;
         if (info && info.range) { savedRound.examRange = String(info.range); saveState(); }
         if (info && info.types && Object.keys(info.types).length >= 5) { savedRound.mainInfo = info; saveState(); }
-        if (!savedRound.individual) await matchPlaceholdersFor(savedRound);
+        if (!savedRound.individual && !savedRound.dailyClass) await matchPlaceholdersFor(savedRound);
       } catch (e) { console.warn('match failed', e); }
     })();
   });
@@ -6344,6 +6465,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('studentsBackBtn').addEventListener('click', () => { showView(studentsReturnTo); renderAll(); });
   document.getElementById('studentSearchInput').addEventListener('input', renderStudents);
   document.getElementById('studentShowHidden').addEventListener('change', () => { renderStudents(); });
+  const sortSel = document.getElementById('studentSortSel');
+  if (sortSel) { try { const v = localStorage.getItem('kmms_student_sort'); if (v && [...sortSel.options].some(o => o.value === v)) sortSel.value = v; } catch (e) {} sortSel.addEventListener('change', renderStudents); }
   document.getElementById('catchuGoStudentsBtn').addEventListener('click', openStudentsView);
   // 데이터는 서버에 자동 저장되므로 백업 파일 자동 다운로드와 화면 위쪽의 백업·가져오기 버튼은 없앰
   // (필요하면 관리자만 "데이터 관리" 탭에서 전체 내보내기를 씀)
