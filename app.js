@@ -63,7 +63,7 @@ function teacherSelectHtml() {
 }
 function refreshTeacherSelects() {
   const asst = isAssistantAccount();
-  document.body.classList.toggle('kmms-assistant', asst);   // 조교 계정: 초등 버튼 숨김
+  document.body.classList.toggle('kmms-assistant', asst);   // 조교 계정: 초등 학생·시험지는 안 보임 (데일리테스트 화면엔 중등만)
   if (asst) setCurrentTeacher('');
   const lt = asst ? '조교' : lockedTeacher();
   if (lt && !asst) setCurrentTeacher(lt);
@@ -96,29 +96,36 @@ function hasAllAccess() { return isAssistantAccount() || ALL_ACCESS_TEACHERS.inc
 function appScope() {
   const cl = document.body.classList;
   if (cl.contains('view-entrance')) return 'entrance';
-  if (cl.contains('view-elem')) return 'elem';   // 캐치유테스트 초등
+  if (cl.contains('view-elem')) return 'elem';   // 데일리테스트 초등/중등 (화면 이름은 예전 그대로 'elem')
   if (cl.contains('view-students') || cl.contains('view-landing')) return 'all';
   return 'regular';
 }
+// 데일리테스트 회차: 데일리테스트 화면에서 만든 회차에 daily: true 를 붙여 둠.
+// (2026-12-21 이전의 "캐치유테스트 초등" 회차(elem: true)는 미니캐치유라서 데일리가 아니라 캐치유테스트로 봄)
+function isDailyRound(r) { return !!(r && r.daily); }
+// 지금 화면에서 새로 만드는 회차에 그 화면의 표시를 붙임 (데일리테스트 화면 → daily)
+function tagRoundForScope(r) { if (r && appScope() === 'elem') r.daily = true; return r; }
+// 데일리테스트를 보는 학생: 초등·중등 (입학테스트 반 제외)
+function isDailyStudent(st) { return !isEntranceStudent(st) && /^(초|중)/.test(st.examGrade || st.grade || ''); }
 let studentsShowHidden = false;   // 학생 관리 화면에서만 켜지는 "숨긴 학생도 보기"
 function inStudentScope(st) {
   const sc = appScope();
   if (isAssistantAccount() && isElementaryGrade(st.examGrade || st.grade)) return false;   // 조교 계정은 초등 학생 안 보임
   if (st.hidden && !(sc === 'all' && studentsShowHidden)) return false;
   if (sc === 'all') return true;
-  if (sc === 'elem') return !isEntranceStudent(st) && isElementaryGrade(st.examGrade || st.grade);
+  if (sc === 'elem') return isDailyStudent(st);
   if (sc === 'entrance') return isEntranceStudent(st);
-  // 캐치유테스트(일반): 초등 학생은 "캐치유테스트 초등"에서 따로 다루므로 여기선 뺌
-  return !isEntranceStudent(st) && !isElementaryGrade(st.examGrade || st.grade);
+  // 캐치유테스트: 초등반도 중고등과 똑같이 여기서 관리 (입학테스트 반만 뺌)
+  return !isEntranceStudent(st);
 }
 function inRoundScope(r) {
   const sc = appScope();
   if (isAssistantAccount() && isElementaryGrade(r.grade)) return false;   // 조교 계정은 초등 시험지 안 보임
   if (sc === 'all') return true;
-  if (sc === 'elem') return !isEntranceRound(r) && isElementaryGrade(r.grade);
+  if (sc === 'elem') return isDailyRound(r);
   if (sc === 'entrance') return isEntranceRound(r);
-  // 캐치유테스트(일반): 초등 시험지는 "캐치유테스트 초등"에서 따로 다루므로 여기선 뺌
-  return !isEntranceRound(r) && !isElementaryGrade(r.grade);
+  // 캐치유테스트: 초등 캐치유(예전 미니캐치유 포함)도 함께. 데일리테스트·입학테스트 회차는 뺌
+  return !isEntranceRound(r) && !isDailyRound(r);
 }
 // retestOnly: 본시험지 없이 재시험지만 먼저 올려서 만든 임시 회차 — 업로드 현황판·재시험지 올리기에서만 쓰고, 채점·보고서에는 나오지 않음
 function scopedRoundsAll() { return state.rounds.filter(inRoundScope); }
@@ -378,7 +385,7 @@ function printedDateOf(json) {
 function applyPrintedWeek(json) {
   if (editingRoundId) return '';
   const gradeNow = document.getElementById('roundGrade').value;
-  if (isElementaryGrade(gradeNow)) {
+  if (appScope() === 'elem') {   // 데일리테스트: 주차가 아니라 날짜별 회차
     const pd = printedDateOf(json);
     if (pd) { setRoundDate(pd); return ` · 시험지에 적힌 날짜 ${pd}로 선택했어요.`; }
     const d = defaultRoundDate(gradeNow); setRoundDate(d);
@@ -413,7 +420,7 @@ function applyPrintedWeek(json) {
 function needsWeekAsk(json) {
   if (editingRoundId || appScope() === 'entrance' || pendingElemExtras) return false;
   const g = document.getElementById('roundGrade').value;
-  if (!g || isElementaryGrade(g)) return false;
+  if (!g || appScope() === 'elem') return false;
   const day = new Date().getDay();
   if (day !== 0 && day !== 6) return false;
   if (/^\s*(\d{1,2})\s*[-월]\s*(\d)/.test(String(json.week || ''))) return false;
@@ -749,13 +756,13 @@ function populateDailySelect(selectEl, keepValue) {
 // 시험지에 주차·날짜가 없을 때 쓰는 기본 날짜 — 올리는 날 기준: 초등은 당일, 그 외는 오늘 이후 가장 가까운 금요일(오늘이 금요일이면 오늘)
 function defaultRoundDate(grade) {
   const t = new Date(); t.setHours(0, 0, 0, 0);
-  if (!isElementaryGrade(grade)) t.setDate(t.getDate() + (5 - t.getDay() + 7) % 7);
+  if (appScope() !== 'elem') t.setDate(t.getDate() + (5 - t.getDay() + 7) % 7);
   return toISODate(t);
 }
 
-// 학년에 맞는 날짜 목록: 초등은 요일별(매일), 그 외는 금요일만
+// 날짜 목록: 데일리테스트 화면은 요일별(매일, 초등·중등 모두), 캐치유테스트는 금요일만 (초등 캐치유도 중고등과 똑같이)
 function populateRoundDateSelect(selectEl, grade, keepValue) {
-  const daily = isElementaryGrade(grade);
+  const daily = appScope() === 'elem';
   if (daily) populateDailySelect(selectEl, keepValue);
   else populateFridaySelect(selectEl, keepValue);
   selectEl.dataset.mode = daily ? 'daily' : 'friday';
@@ -1350,7 +1357,7 @@ function elemWeekInfo() {
   return { label: dateToWeekLabel(iso), date: toISODate(slot), year: String(slot.getFullYear()) };
 }
 function elemSlotRound(studentId, info, n) {
-  return state.rounds.find(r => r.elem && !r.retestOnly && r.studentId === studentId && r.week === info.label && r.session === n && (r.date || '').slice(0, 4) === info.year);
+  return state.rounds.find(r => r.elem && isDailyRound(r) && !r.retestOnly && r.studentId === studentId && r.week === info.label && r.session === n && (r.date || '').slice(0, 4) === info.year);
 }
 // 채점 입력(학생 먼저 고르기): 이 학생의 개별 시험지가 위, 같은 학년 공용 시험지는 그 아래
 function elemRoundsFor(student) {
@@ -1382,7 +1389,7 @@ function renderElemStatus() {
   const kids = filterByCurrentTeacher(state.students).slice()
     .sort((x, y) => classSortKey(x.class) - classSortKey(y.class) || (x.class || '').localeCompare(y.class || '', 'ko') || (x.name || '').localeCompare(y.name || '', 'ko'));
   const body = document.getElementById('esBody');
-  if (!kids.length) { body.innerHTML = '<div class="field-hint">초등 학생이 없어요. 학생 관리에서 학생을 등록하세요 (학년이 초등이면 여기에 나와요).</div>'; return; }
+  if (!kids.length) { body.innerHTML = '<div class="field-hint">초등·중등 학생이 없어요. 학생 관리에서 학생을 등록하세요 (학년이 초등·중등이면 여기에 나와요).</div>'; return; }
   const rows = kids.map(s => `<tr><td class="es-name"><b>${escapeHtml(s.name)}</b> <span class="field-hint">${escapeHtml(s.examGrade || s.grade || '')}${s.class ? ' · ' + escapeHtml(s.class) : ''}</span></td>
     ${[1, 2].map(n => { const r = elemSlotRound(s.id, info, n); return esCell(r, s, n, 'main') + esCell(r, s, n, 'retest'); }).join('')}</tr>`).join('');
   body.innerHTML = `<div class="table-wrap"><table class="data-table es-table"><thead>
@@ -1404,7 +1411,7 @@ function elemNamedSiblings(s, fileName) {
 // 같은 주·같은 회차에 다른 학생이 이미 올려 분석해 둔 똑같은 시험지 (유형이 90% 이상 같으면 같은 시험지로 봄)
 function elemTwinRound(info, n, finfo, exceptId) {
   if (!finfo || !finfo.types || Object.keys(finfo.types).length < 5) return null;
-  const cands = state.rounds.filter(r => r.elem && !r.retestOnly && !r.collect && r.id !== exceptId && r.week === info.label && r.session === n && (r.date || '').slice(0, 4) === info.year && r.types && r.types.length);
+  const cands = state.rounds.filter(r => r.elem && isDailyRound(r) && !r.retestOnly && !r.collect && r.id !== exceptId && r.week === info.label && r.session === n && (r.date || '').slice(0, 4) === info.year && r.types && r.types.length);
   let best = null;
   cands.forEach(r => {
     const tr = typeRatio(finfo.types, (r.mainInfo && r.mainInfo.types) || roundTypeMap(r));
@@ -1429,7 +1436,7 @@ async function elemShareMainToSiblings(s, n, info, src, file, dataUrl) {
   for (const o of elemNamedSiblings(s, file.name)) {
     if (elemSlotRound(o.id, info, n)) continue;
     const g = o.examGrade || o.grade;
-    const nr = { id: uid(), date: src.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: o.id, week: info.label, session: n, elem: true };
+    const nr = tagRoundForScope({ id: uid(), date: src.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: o.id, week: info.label, session: n, elem: true });
     copyRoundAnalysis(src, nr);
     if (src.mainInfo) nr.mainInfo = src.mainInfo;
     if (src.examRange) nr.examRange = src.examRange;
@@ -1505,7 +1512,7 @@ async function elemHandleFile(sid, n, kind, file) {
   const twin = elemTwinRound(info, n, finfo, null);
   const g = s.examGrade || s.grade;
   if (twin && twin.grade === g) {
-    const nr = { id: uid(), date: twin.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: s.id, week: info.label, session: n, elem: true };
+    const nr = tagRoundForScope({ id: uid(), date: twin.date || info.date, grade: g, title: `${info.label} ${n}회`, individual: true, studentId: s.id, week: info.label, session: n, elem: true });
     copyRoundAnalysis(twin, nr);
     nr.mainInfo = finfo; if (finfo.range) nr.examRange = String(finfo.range);
     state.rounds.push(nr);
@@ -1638,7 +1645,11 @@ const WS_GRADES_ALL = ['중1', '중2', '중3', '고1', '고2'];
 const TEACHER_ONLY_LEVEL = {};
 function allowedLevels() { return TEACHER_ONLY_LEVEL[getCurrentTeacher()] || null; }
 function gradeAllowed(g) { const l = allowedLevels(); return !l || !g || l.includes(String(g).charAt(0)); }
-function wsGradesNow() { return WS_GRADES_ALL.filter(gradeAllowed); }
+// 캐치유테스트 초등반: 지금 학생이 있는 초등 학년도 맨 앞에 함께 보여줌 (중고등과 똑같이 학년별 주간 시험지)
+function wsGradesNow() {
+  const elem = ELEMENTARY_GRADES.filter(g => state.students.some(s => !s.hidden && inStudentScope(s) && (s.examGrade || s.grade) === g));
+  return [...elem, ...WS_GRADES_ALL].filter(gradeAllowed);
+}
 function gradeRangeText() { const l = allowedLevels(); return l && l.length === 1 && l[0] === '고' ? '"고1"~"고3"' : '"초3"~"고3"'; }
 // 시험지 탭 학년 선택칸에서 맡지 않는 학년대는 숨김
 function applyGradeOptionLimit() {
@@ -1657,8 +1668,8 @@ function renderWeeklyStatus() {
   const label = dateToWeekLabel(wsDateOf(wsWeekOffset));
   document.getElementById('wsLabel').textContent = label + (wsWeekOffset === 0 ? ' (이번 주)' : '');
   const can = window.KMMS && !window.KMMS.demo;
-  // 캐치유(30문제)만 보여줌 — 미니캐치유(초등 등 30문제가 아닌 것)는 제외
-  const all = scopedRoundsAll().filter(r => !r.individual && r.total === 30 && roundWeekLabel(r) === label);
+  // 중고등은 캐치유(30문제)만 보여줌. 초등반 캐치유는 문항 수가 달라도 보여줌
+  const all = scopedRoundsAll().filter(r => !r.individual && (r.total === 30 || isElementaryGrade(r.grade)) && roundWeekLabel(r) === label);
   const chip = (r, name, path, upAttrs, viewAttrs, kind) => `<div class="ws-row" data-wskind="${kind}"><span class="ws-name">${name}</span><span class="ws-badge ${path ? 'ws-ok' : 'ws-no'}">${path ? '✓ 업로드완료' : '✗ 시험지없음'}</span>${path && fileGradeMismatch(r, kind) ? `<span class="ws-badge ws-no" title="파일 이름에 ${fileGradeMismatch(r, kind)}라고 적혀 있어요. 다른 학년 시험지가 올라간 것 같아요. 교체해 주세요.">⚠ 파일은 ${fileGradeMismatch(r, kind)}</span>` : ''}${path ? `<a href="#" ${viewAttrs}>보기</a>` : ''}${path ? uploadWhoHtml(r, kind) : ''}${can && !(r.retestOnly && kind === 'main') ? `<button class="icon-btn" ${upAttrs}>${path ? '교체' : '올리기'}</button>` : ''}${r.retestOnly && kind === 'main' ? `<button class="icon-btn" data-ph-link="${r.id}">본시험지에 연결</button><span class="field-hint">또는 끌어다 놓아 분석</span>` : ''}${can && path ? `<button class="icon-btn ws-del" data-exam-del="${r.id}" data-kind="${kind}" title="잘못 올렸을 때 삭제">삭제</button>` : ''}</div>`;
   document.getElementById('weeklyStatusBody').innerHTML = wsGradesNow().map(g => {
     const rs = all.filter(r => r.grade === g).sort((a, b) => a.date.localeCompare(b.date));
@@ -1679,7 +1690,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // 본시험지가 아직 없어도 재시험지를 먼저 올릴 수 있게, 재시험지만 가진 임시 회차를 만듦.
 // 나중에 같은 학년·주차의 본시험지를 등록하면 자동으로 합쳐짐(아래 mergeRetestOnlyInto)
 function createRetestOnlyRound(grade, date, fileName) {
-  const r = { id: uid(), date, grade, total: 30, types: [], title: String(fileName || '').replace(/\.[^.]+$/, '') || undefined, week: dateToWeekLabel(date), retestOnly: true };
+  const r = tagRoundForScope({ id: uid(), date, grade, total: 30, types: [], title: String(fileName || '').replace(/\.[^.]+$/, '') || undefined, week: dateToWeekLabel(date), retestOnly: true });
   state.rounds.push(r);
   return r;
 }
@@ -2077,7 +2088,7 @@ async function uploadRetestOnly(grade, date, file) {
 /* ===== 채점 입력 · 시험지 업로드 현황: 바로 올리기 / 끌어다 놓기(본시험지·재시험지 고르는 팝업) / 삭제 ===== */
 function wsRounds() {
   const label = dateToWeekLabel(wsDateOf(wsWeekOffset));
-  return scopedRoundsAll().filter(r => !r.individual && r.total === 30 && wsGradesNow().includes(r.grade) && roundWeekLabel(r) === label)
+  return scopedRoundsAll().filter(r => !r.individual && (r.total === 30 || isElementaryGrade(r.grade)) && wsGradesNow().includes(r.grade) && roundWeekLabel(r) === label)
     .sort((x, y) => wsGradesNow().indexOf(x.grade) - wsGradesNow().indexOf(y.grade) || x.date.localeCompare(y.date));
 }
 function closeWsModal() { const m = document.getElementById('wsModal'); if (m) m.remove(); }
@@ -2101,7 +2112,7 @@ async function startMainExamAnalysis(file, grade, opt) {
   if (!(pendingExamFile && pendingExamFile.dataUrl)) { if (st) st.textContent = '시험지 파일을 읽지 못했어요.'; return; }
   if (opt.elem) pendingElemExtras = { ...opt.elem, file: pendingExamFile };   // 이 파일의 분석 결과는 그 학생의 개별 시험지로 저장함
   // 제목(파일명)에 주차가 없으면 현황판에서 보고 있는 주차의 금요일로 날짜를 맞춰둠 (이후 AI가 시험지에서 읽은 주차가 있으면 그쪽이 우선)
-  if (!/(\d{1,2})\s*(?:월|-)\s*(\d)\s*주\s*차/.test(document.getElementById('roundTitle').value) && !isElementaryGrade(gsel.value)) {
+  if (!/(\d{1,2})\s*(?:월|-)\s*(\d)\s*주\s*차/.test(document.getElementById('roundTitle').value) && appScope() !== 'elem') {
     const d = new Date(wsDateOf(wsWeekOffset) + 'T00:00:00');
     d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + 4);
     setRoundDate(toISODate(d));
@@ -2176,7 +2187,7 @@ function openWsUpload(file, opt) {
     <h3>어떤 시험지인가요?</h3>
     <div class="ws-modal-file">${escapeHtml(file.name)}</div>
     <div class="field-hint" style="margin:8px 0 4px;">학년 지정 (본시험지일 때 · 정하면 AI가 학년을 바꾸지 않아요)</div>
-    <select id="wsPickGrade" style="width:100%;padding:8px;font-size:15px;margin-bottom:10px;"><option value="">AI가 자동으로 판단</option>${ALL_GRADES.filter(g => !isElementaryGrade(g) && gradeAllowed(g)).map(g => `<option value="${g}"${g === opt.grade ? ' selected' : ''}>${g}</option>`).join('')}</select>
+    <select id="wsPickGrade" style="width:100%;padding:8px;font-size:15px;margin-bottom:10px;"><option value="">AI가 자동으로 판단</option>${ALL_GRADES.filter(g => gradeAllowed(g)).map(g => `<option value="${g}"${g === opt.grade ? ' selected' : ''}>${g}</option>`).join('')}</select>
     <div class="ws-choices">
       <button type="button" class="ws-bigbtn" data-wskind-pick="main">본시험지<small>AI가 문항별 유형을 분석해서 등록해요 (몇 초~1분, 기다리면 돼요)</small></button>
       <button type="button" class="ws-bigbtn" data-wskind-pick="retest">재시험지<small>분석 없이 바로 업로드해요</small></button>
@@ -2564,7 +2575,7 @@ function renderRounds() {
 // 새 회차를 만들 때만 적용하고(수정 중인 회차의 날짜는 건드리지 않음), 목록에서 찾지 못하면 아무것도 바꾸지 않음
 function syncRoundDateFromTitle() {
   if (editingRoundId) return;
-  if (isElementaryGrade(document.getElementById('roundGrade').value)) return; // 초등은 금요일 주간 시험이 아니라 날짜별 회차
+  if (appScope() === 'elem') return; // 데일리테스트는 금요일 주간 시험이 아니라 날짜별 회차
   const title = document.getElementById('roundTitle').value;
   const m = title.match(/(\d{1,2})\s*(?:월|-)\s*(\d)\s*주\s*차/);
   if (!m) return;
@@ -2589,7 +2600,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const dateSel = document.getElementById('roundDate');
     const grade = document.getElementById('roundGrade').value;
     const wasDaily = dateSel.dataset.mode === 'daily';
-    const willBeDaily = isElementaryGrade(grade);
+    const willBeDaily = appScope() === 'elem';
     // 선생님이 날짜를 직접 골랐으면(주차·달력) 학년을 바꿔도 그 날짜를 그대로 둠 — 오늘 날짜로 되돌리지 않음
     populateRoundDateSelect(dateSel, grade, (wasDaily === willBeDaily || dateSel.dataset.picked) ? dateSel.value : undefined);
     if (dateSel.dataset.picked) updateRoundDateUI();
@@ -2736,6 +2747,7 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       savedRound = { id: uid(), date, grade, total, types, title: title || undefined, examFile: storableExamFile(pendingExamFile), difficulty: finalDifficulty || undefined, competency: mergedCompetency || undefined, terms: pendingTerms || undefined, answers: pendingAnswers || undefined };
       if (ex) Object.assign(savedRound, { individual: true, studentId: ex.studentId, week: ex.week, session: ex.session, elem: true });
+      tagRoundForScope(savedRound);
       state.rounds.push(savedRound);
       const rtInfoless = !ex && state.rounds.some(x => x.retestOnly && x.grade === savedRound.grade && x.retestPath && !(x.retestInfo && x.retestInfo.types && Object.keys(x.retestInfo.types).length >= 5));
       if (rtInfoless && mergeRetestOnlyInto(savedRound)) toast('먼저 올려 둔 재시험지를 이 회차에 합쳤어요.');
@@ -2856,8 +2868,9 @@ function populateScoreGradeSel() {
   const myStudents = filterByCurrentTeacher(state.students);
   let grades = roundGrades;
   if (appScope() === 'regular') {
-    // 캐치유테스트(일반)에는 초등 학년을 아예 안 보여줌 (초등은 캐치유테스트 초등 화면에서)
-    grades = Array.from(new Set([...grades, ...ALL_GRADES])).filter(g => !isElementaryGrade(g));
+    // 캐치유테스트: 초등반도 중고등과 똑같이 관리 — 초등 학년은 학생이나 시험지가 있는 학년만 보여줌 (빈 초3 등이 맨 위에 먼저 잡히지 않게)
+    const elemNow = ELEMENTARY_GRADES.filter(g => grades.includes(g) || state.students.some(s => inStudentScope(s) && (s.examGrade || s.grade) === g));
+    grades = Array.from(new Set([...grades, ...ALL_GRADES])).filter(g => !isElementaryGrade(g) || elemNow.includes(g));
   } else if (hasAllAccess()) {
     // 전체 권한 선생님은 학년 전부(초3~고3)를 항상 열어둠 — 시험지가 아직 없는 학년도 미리 보여야 함
     grades = Array.from(new Set([...grades, ...ALL_GRADES]));
@@ -2876,6 +2889,8 @@ function populateScoreGradeSel() {
       : grades.map(gradeOpt).join(''))
     : '<option value="">회차를 먼저 등록하세요</option>';
   if (grades.includes(prev)) sel.value = prev;
+  // 처음 열 때는(고른 적 없음) 내 반 학년이 없으면 중고등 학년부터 — 초등반이 생겨도 기본값이 초등으로 잡히지 않게
+  else if (!mineGrades.length && appScope() === 'regular') { const first = grades.find(g => !isElementaryGrade(g)); if (first) sel.value = first; }
   populateScoreRoundGroupSel();
 }
 
@@ -2957,7 +2972,7 @@ function populateEntranceStudentSelect() {
   list = sp.mine.concat(sp.others);
   sel.innerHTML = list.length
     ? groupedOptions(sp.mine, sp.others, sp.t, s => `<option value="${s.id}">${escapeHtml(s.name)}${s.grade ? ' · ' + escapeHtml(s.grade) : ''}</option>`)
-    : `<option value="">${appScope() === 'elem' ? '초등 학생이 없어요' : '입학테스트 반 학생이 없어요'}</option>`;
+    : `<option value="">${appScope() === 'elem' ? '초등·중등 학생이 없어요' : '입학테스트 반 학생이 없어요'}</option>`;
   if (list.some(s => s.id === prev)) sel.value = prev;
 }
 // 입학테스트 화면에서 시험지 파일을 놓거나 고르면 시험지 탭의 등록 칸에 넣고 바로 AI 분석(분석 뒤 회차로 자동 저장)
@@ -3076,9 +3091,9 @@ function populateScoreStudentSelect() {
   if (entrance) eligible = state.students;
   // 입학테스트 시험지는 "입학테스트" 반 학생에게만 보임
   if (entrance) eligible = eligible.filter(s => s.class === ENTRANCE_CLASS);
-  // 초등 날짜별 회차: M으로 시작하는 반(월수반)은 월·수 시험지에만, T로 시작하는 반(화목반)은 화·목 시험지에만 열림.
+  // 데일리테스트 날짜별 회차: M으로 시작하는 반(월수반)은 월·수 시험지에만, T로 시작하는 반(화목반)은 화·목 시험지에만 열림.
   // 반이 M/T로 시작하지 않는 학생과 개별시험지·입학테스트, 그리고 월수/화목이 아닌 날(금 등)의 시험지는 제한하지 않음
-  if (round && isElementaryGrade(round.grade) && !round.individual && !entrance) {
+  if (round && isDailyRound(round) && !round.individual && !entrance) {
     const wd = new Date(round.date + 'T00:00:00').getDay();
     if (wd === 1 || wd === 3) eligible = eligible.filter(s => !/^T/i.test(s.class || ''));
     else if (wd === 2 || wd === 4) eligible = eligible.filter(s => !/^M/i.test(s.class || ''));
@@ -3765,7 +3780,7 @@ async function registerCollectRound(student, sources, res, first, last) {
   };
   if (round) Object.assign(round, fields);
   else {
-    round = { id: uid(), ...fields };
+    round = tagRoundForScope({ id: uid(), ...fields });
     if (mine.length) round.session = Math.max(1, ...mine.map(r => r.session || 1)) + 1;
     state.rounds.push(round);
   }
@@ -4237,15 +4252,34 @@ function displayGradeTier(studentId, pct) {
   return gradeTier(pct);
 }
 
+// 보고서에 데일리테스트를 넣을지 (보고서 탭의 "데일리테스트 포함" 체크 — 이 컴퓨터에 기억, 기본은 빼기)
+const REPORT_DAILY_KEY = 'kmms_report_daily';
+function reportIncludeDaily() { try { return localStorage.getItem(REPORT_DAILY_KEY) === '1'; } catch (e) { return false; } }
+document.addEventListener('DOMContentLoaded', () => {
+  const cb = document.getElementById('reportDailyToggle');
+  if (!cb) return;
+  cb.checked = reportIncludeDaily();
+  cb.addEventListener('change', () => {
+    try { localStorage.setItem(REPORT_DAILY_KEY, cb.checked ? '1' : '0'); } catch (e) {}
+    // 기간 끝이 마지막 회차였으면, 데일리를 넣거나 뺀 뒤에도 끝을 새 마지막 회차로 맞춤 (안 그러면 그 뒤의 데일리가 기간 밖이라 안 들어감)
+    const toSel = document.getElementById('reportToSel');
+    const wasLast = toSel && toSel.options.length && toSel.selectedIndex === toSel.options.length - 1;
+    renderReportTab();
+    if (wasLast && toSel.options.length && toSel.selectedIndex !== toSel.options.length - 1) { toSel.selectedIndex = toSel.options.length - 1; renderReportTab(); }
+  });
+});
 // 학생이 실제로 채점 기록을 가진 회차만, 날짜순으로 반환 (리포트 기간 선택 드롭다운에 사용)
 function studentScoredRounds(studentId) {
   if (studentId === EXAMPLE_STUDENT_ID) {
     return EXAMPLE_ROUNDS.map(r => ({ round: r, label: roundLabel(r), result: EXAMPLE_RESULTS.find(x => x.roundId === r.id) }));
   }
-  const ascRounds = [...state.rounds].sort((a, b) => a.date.localeCompare(b.date) || (a.session || 0) - (b.session || 0));
+  // 데일리테스트 화면의 보고서는 데일리테스트만, 그 밖(캐치유테스트 등)은 "데일리테스트 포함"을 체크했을 때만 데일리 회차도 넣음
+  const dailyView = appScope() === 'elem';
+  const keep = r => dailyView ? isDailyRound(r) : (!isDailyRound(r) || reportIncludeDaily());
+  const ascRounds = [...state.rounds].filter(keep).sort((a, b) => a.date.localeCompare(b.date) || (a.session || 0) - (b.session || 0));
   const student = state.students.find(s => s.id === studentId);
   const list = ascRounds
-    .map(r => ({ round: r, label: roundLabel(r), date: r.date, result: state.results.find(x => x.studentId === studentId && x.roundId === r.id) }))
+    .map(r => ({ round: r, label: isDailyRound(r) ? (dailyView ? '' : '데일리 ') + shortDate(r.date) : roundLabel(r), date: r.date, result: state.results.find(x => x.studentId === studentId && x.roundId === r.id) }))
     .filter(x => x.result);
   // 입학테스트 학생은 시험지 회차에 적힌 날짜(9/30 같은 고정값)가 아니라 실제로 시험 보고 채점한 날로 보여줌
   if (isEntranceStudent(student)) {
@@ -5161,7 +5195,7 @@ function renderReportTab() {
       <div class="masthead">
         <div>
           <div class="brand-line">${logoBlock()}</div>
-          <h2>${isEntranceStudent(student) ? '입학테스트 분석보고서' : '캐치유테스트 분석보고서'}${state.studentDone[studentId] ? '<span class="badge good no-print" style="margin-left:10px; vertical-align:middle;"><span class="dot"></span>채점입력 완료</span>' : ''}</h2>
+          <h2>${isEntranceStudent(student) ? '입학테스트 분석보고서' : appScope() === 'elem' ? '데일리테스트 분석보고서' : '캐치유테스트 분석보고서'}${state.studentDone[studentId] ? '<span class="badge good no-print" style="margin-left:10px; vertical-align:middle;"><span class="dot"></span>채점입력 완료</span>' : ''}</h2>
         </div>
         <div class="meta">
           <div class="student-name-big">${escapeHtml(displayName(student.name))}</div>
@@ -5637,7 +5671,7 @@ async function pdfAddCoverPage(pdf, student, points) {
   const fmtFull = iso => { const d = new Date(iso + 'T00:00:00'); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
   const testDates = Array.from(new Set(points.map(p => { const r = state.rounds.find(x => x.id === p.roundId); return r ? r.date : null; }).filter(Boolean))).sort();
   const takenTxt = testDates.length ? (testDates.length === 1 ? fmtFull(testDates[0]) : `${fmtFull(testDates[0])} – ${fmtFull(testDates[testDates.length - 1])}`) : escapeHtml(period);
-  const coverTitle = entrance ? '입학테스트 분석보고서' : '캐치유테스트 분석보고서';
+  const coverTitle = entrance ? '입학테스트 분석보고서' : appScope() === 'elem' ? '데일리테스트 분석보고서' : '캐치유테스트 분석보고서';
   const infoItems = entrance
     ? [['학교/학년', escapeHtml(schoolGradeText(student.school, student.grade))], ['출력일', printDateText()], ['담당', student.teacher ? teacherTxt : '캐슬수학']]
     : [['학교/학년', escapeHtml(schoolGradeText(student.school, student.grade))], ['측정 기간', `${escapeHtml(period)} (${points.length}회차)`], ['담임', teacherTxt]];
@@ -6245,7 +6279,6 @@ function currentView() {
   return 'landing';
 }
 function showView(name) {
-  if (name === 'elem' && isAssistantAccount()) name = 'landing';   // 조교 계정은 초등 화면 못 들어감
   document.body.classList.remove('view-landing', 'view-catchu', 'view-textbook', 'view-students', 'view-entrance', 'view-elem');
   document.body.classList.add('view-' + name);
   // 학생 관리 전용 화면은 새로고침하면 열려 있던 곳이 아니라 대문으로 돌아가므로 저장하지 않음

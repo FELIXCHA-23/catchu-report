@@ -705,7 +705,9 @@ details.tb-chap[open] > summary::before { transform: rotate(90deg); }
 #reportPrintDateWrap { display: none; align-items: center; gap: 4px; }
 .view-entrance #reportPrintDateWrap { display: inline-flex; }
 
-/* 캐치유테스트 초등 화면: 대문 버튼 · 제목 · 학생별 시험지 업로드 현황 */
+/* 데일리테스트 초등/중등 화면 (예전 캐치유테스트 초등): 대문 버튼 · 제목 · 학생별 시험지 업로드 현황 */
+/* 보고서의 "데일리테스트 포함" 체크는 캐치유테스트 화면에서만 (데일리 화면은 늘 데일리만, 입학테스트는 해당 없음) */
+.view-elem .report-daily-toggle, .view-entrance .report-daily-toggle { display: none !important; }
 .landing-buttons { grid-template-columns: repeat(2, 1fr); }
 .landing-btn.elem { background: #fff; border: 2px solid var(--brand-red); color: var(--brand-red); }
 .landing-btn.elem:hover { background: #fdeef1; }
