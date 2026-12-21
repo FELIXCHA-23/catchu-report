@@ -200,6 +200,7 @@
       <p class="card-sub">상단에서 담당 선생님을 선택하면 해당 학생만 표시 (미선택 시 전체).</p>
       <div class="inline-form" style="margin-bottom:10px;">
         <input type="text" id="studentSearchInput" placeholder="이름 검색 (초성 가능, 예: ㅊㅇㅎ)" style="min-width:240px;">
+        <select id="studentViewTeacherSel" class="view-teacher-sel" title="이 담당 선생님 반 학생만 보기"></select>
         <select id="studentSortSel" title="학생 목록 정렬">
           <option value="teacher">담당 선생님 · 반 별로 보기</option>
           <option value="class">반 별로 보기</option>
@@ -404,6 +405,7 @@
         <b id="esLabel"></b>
         <button type="button" class="icon-btn" id="esNext">▶</button>
         <button type="button" class="icon-btn" id="esToday">오늘</button>
+        <select id="esViewTeacherSel" class="view-teacher-sel" title="이 담당 선생님 반만 보기"></select>
       </div>
       <div id="esAnalyzeStatus" class="field-hint ws-analyze"></div>
       <div id="esBody"></div>
@@ -614,11 +616,11 @@
 KMMSStore.boot([
   'retest.js?v=25',
   'curriculum.js?v=1',
-  'app.js?v=299',
+  'app.js?v=300',
   'textbook.js?v=18',
   'roster-import.js?v=4',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
-  'cloud.js?v=41',
+  'cloud.js?v=42',
 ]);
 </script>
 </body>

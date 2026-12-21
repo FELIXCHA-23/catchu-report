@@ -1006,7 +1006,7 @@ body.kmms-observer .tab-btn[data-tab="data"],body.kmms-observer #panel-data{disp
   }
 
   // 이미 만든 회차에 시험지(PDF·이미지)를 올리거나 교체
-  const MAX_EXAM_UPLOAD = 20 * 1024 * 1024;
+  const MAX_EXAM_UPLOAD = 50 * 1024 * 1024;   // 서버 저장소(Free 플랜) 파일 한도
   // 재시험지(retest) · 재시험 빠른정답(retestAns)도 같은 방식으로 회차에 붙임
   const AUX_FIELDS = { retest: ['retestPath', 'retestName'], retestAns: ['retestAnsPath', 'retestAnsName'] };
   async function uploadAux(round, kind, file) {
@@ -1105,7 +1105,7 @@ body.kmms-observer .tab-btn[data-tab="data"],body.kmms-observer #panel-data{disp
       const f = dropped || input.files[0];
       if (!f) return;
       if (!/^(application\/pdf|image\/)/.test(f.type)) { toast('PDF나 사진 파일만 올릴 수 있어요.'); return; }
-      if (f.size > MAX_EXAM_UPLOAD) { toast(`파일이 너무 커요 (${(f.size / 1024 / 1024).toFixed(1)}MB). 20MB 이하로 올려주세요.`); return; }
+      if (f.size > MAX_EXAM_UPLOAD) { toast(`파일이 너무 커요 (${(f.size / 1024 / 1024).toFixed(1)}MB). 50MB 이하로 올려주세요.`); return; }
       const fr = new FileReader();
       fr.onload = async () => {
         const r = state.rounds.find(x => x.id === roundId);
