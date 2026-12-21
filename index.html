@@ -6,7 +6,7 @@
 <title>KMMS · KASTLE MATH MANAGEMENT SYSTEM</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
-<link rel="stylesheet" href="style.css?v=125">
+<link rel="stylesheet" href="style.css?v=126">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -33,8 +33,8 @@
         <span class="landing-btn-sub">채점 입력 · 재시험 · 보고서</span>
       </button>
       <button type="button" class="landing-btn elem" id="goElemBtn">
-        <span class="landing-btn-title">캐치유테스트 초등</span>
-        <span class="landing-btn-sub">미니캐치유 · 학생별 시험지 · 이번 주 1회/2회</span>
+        <span class="landing-btn-title">데일리테스트 초등/중등</span>
+        <span class="landing-btn-sub">날짜별 시험지 · 학생별 1회/2회 · 채점 기록</span>
       </button>
       <button type="button" class="landing-btn entrance" id="goEntranceBtn">
         <span class="landing-btn-title">입학테스트</span>
@@ -132,7 +132,7 @@
 <header class="topbar">
   <div class="brand">
     <div class="logo-mark" id="topbarLogo"></div>
-    <h1 class="display"><span class="ttl-catchu">캐치유테스트 분석보고서</span><span class="ttl-entrance">입학테스트 분석보고서</span><span class="ttl-elem">캐치유테스트 초등 분석보고서</span></h1>
+    <h1 class="display"><span class="ttl-catchu">캐치유테스트 분석보고서</span><span class="ttl-entrance">입학테스트 분석보고서</span><span class="ttl-elem">데일리테스트 분석보고서</span></h1>
     <button type="button" class="btn ghost" data-go-home title="첫 화면으로 돌아가기" style="margin-left:auto;">처음으로</button>
     <button type="button" class="btn ghost" id="catchuGoStudentsBtn" title="학생 등록·수정">학생 관리</button>
     <select id="currentTeacherSel">
@@ -391,7 +391,7 @@
       <div id="weeklyStatusBody"></div>
     </div>
     <div class="card" id="elemStatusCard" style="display:none;">
-      <h2>이번 주 시험지 업로드 현황 (초등 · 학생별)</h2>
+      <h2>이번 주 데일리테스트 업로드 현황 (초등·중등 · 학생별)</h2>
       <p class="card-sub">학생마다 이번 주 1회·2회 시험지를 올려요. 칸에 PDF·사진을 끌어다 놓아도 돼요. 본시험지는 AI가 유형을 분석해서 그 학생의 시험지로 등록하고, 재시험지는 본시험지를 올린 뒤에 올려요.</p>
       <div class="inline-form" style="margin-bottom:8px;">
         <button type="button" class="icon-btn" id="esPrev">◀</button>
@@ -547,6 +547,7 @@
         <span class="field-hint">까지</span>
         <label class="field-hint" id="reportPrintDateWrap" title="보고서에 찍히는 날짜 (기본: 오늘)">출력일 <input type="date" id="reportPrintDate"></label>
         <label class="field-hint" style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" id="pdfCoverToggle" checked> 겉표지 포함</label>
+        <label class="field-hint report-daily-toggle" style="display:inline-flex; align-items:center; gap:4px;" title="체크하면 이 학생의 데일리테스트 채점 기록도 보고서에 함께 넣어요"><input type="checkbox" id="reportDailyToggle"> 데일리테스트 포함</label>
         <button type="button" class="btn primary" id="pdfExportBtn">PDF 저장</button>
         <span id="pdfExportStatus" class="field-hint"></span>
       </div>
@@ -607,11 +608,11 @@
 KMMSStore.boot([
   'retest.js?v=25',
   'curriculum.js?v=1',
-  'app.js?v=297',
+  'app.js?v=298',
   'textbook.js?v=18',
   'roster-import.js?v=4',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
-  'cloud.js?v=40',
+  'cloud.js?v=41',
 ]);
 </script>
 </body>
