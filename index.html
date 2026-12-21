@@ -6,7 +6,7 @@
 <title>KMMS · KASTLE MATH MANAGEMENT SYSTEM</title>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
-<link rel="stylesheet" href="style.css?v=126">
+<link rel="stylesheet" href="style.css?v=127">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -200,6 +200,12 @@
       <p class="card-sub">상단에서 담당 선생님을 선택하면 해당 학생만 표시 (미선택 시 전체).</p>
       <div class="inline-form" style="margin-bottom:10px;">
         <input type="text" id="studentSearchInput" placeholder="이름 검색 (초성 가능, 예: ㅊㅇㅎ)" style="min-width:240px;">
+        <select id="studentSortSel" title="학생 목록 정렬">
+          <option value="teacher">담당 선생님 · 반 별로 보기</option>
+          <option value="class">반 별로 보기</option>
+          <option value="name">이름순</option>
+          <option value="added">등록순</option>
+        </select>
         <label class="field-hint" style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" id="studentShowHidden"> 숨긴 학생(퇴원생)도 보기 <span id="studentHiddenCount"></span></label>
       </div>
       <div id="studentListWrap"></div>
@@ -391,13 +397,13 @@
       <div id="weeklyStatusBody"></div>
     </div>
     <div class="card" id="elemStatusCard" style="display:none;">
-      <h2>이번 주 데일리테스트 업로드 현황 (초등·중등 · 학생별)</h2>
-      <p class="card-sub">학생마다 이번 주 1회·2회 시험지를 올려요. 칸에 PDF·사진을 끌어다 놓아도 돼요. 본시험지는 AI가 유형을 분석해서 그 학생의 시험지로 등록하고, 재시험지는 본시험지를 올린 뒤에 올려요.</p>
+      <h2>데일리테스트 시험지 업로드 (반별)</h2>
+      <p class="card-sub">같은 반은 같은 시험지를 보므로 반마다 올려요. 한 반에 여러 장 올릴 수 있고(파일 여러 개 한꺼번에 선택·끌어다 놓기 가능), 올리면 AI가 유형을 분류해요. 재시험지는 없어요 — 아래 채점 입력에서 그 반 학생을 골라 채점하면 보고서에 기록으로 남아요.</p>
       <div class="inline-form" style="margin-bottom:8px;">
         <button type="button" class="icon-btn" id="esPrev">◀</button>
         <b id="esLabel"></b>
         <button type="button" class="icon-btn" id="esNext">▶</button>
-        <button type="button" class="icon-btn" id="esToday">이번 주</button>
+        <button type="button" class="icon-btn" id="esToday">오늘</button>
       </div>
       <div id="esAnalyzeStatus" class="field-hint ws-analyze"></div>
       <div id="esBody"></div>
@@ -608,7 +614,7 @@
 KMMSStore.boot([
   'retest.js?v=25',
   'curriculum.js?v=1',
-  'app.js?v=298',
+  'app.js?v=299',
   'textbook.js?v=18',
   'roster-import.js?v=4',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
