@@ -265,7 +265,12 @@ function rsSheetPlan(parsed) {
   const plan = { add: [], update: [], hide: [], skipped: [] };
   const findOne = (e) => {
     const same = regular.filter(s => s.name === e.name);
-    if (!same.length) return null;
+    if (!same.length) {
+      // 시트 반 명단(등원 예정 포함)에 올라온 입학테스트 학생 → 새 학생으로 또 만들지 않고 그 학생을 반으로 옮김 (입학테스트 채점 기록이 그대로 붙어 있게)
+      const ent = state.students.filter(s => s.name === e.name && typeof isEntranceStudent === 'function' && isEntranceStudent(s) && !s.deleted);
+      if (ent.length > 1) return undefined;
+      return ent[0] || null;
+    }
     const byClass = same.find(s => (s.class || '') === (e.class || '') && e.class);
     if (byClass) return byClass;
     return same.length === 1 ? same[0] : undefined;   // undefined: 같은 이름이 여러 명이라 어느 학생인지 몰라 건드리지 않음
