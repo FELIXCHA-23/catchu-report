@@ -56,14 +56,14 @@ const CURRENT_TEACHER_KEY = 'catchu_current_teacher';
 function lockedTeacher() { return (window.KMMS && window.KMMS.teacherName) || ''; }
 function getCurrentTeacher() { if (window.KMMS && window.KMMS.demo) return demoTeacherPick; return lockedTeacher() || localStorage.getItem(CURRENT_TEACHER_KEY) || ''; }
 function teacherSelectHtml() {
-  if (isAssistantAccount()) return '<option value="">조교 · 중등·고등 전체</option>';
+  if (isAssistantAccount()) return '<option value="">조교 · 전체 학생</option>';
   const lt = lockedTeacher();
   return lt ? `<option value="${lt}">${lt}</option>`
     : '<option value="">담당 선생님 선택 (전체 보기)</option>' + TEACHER_OPTIONS.map(t => `<option value="${t}">${t}</option>`).join('');
 }
 function refreshTeacherSelects() {
   const asst = isAssistantAccount();
-  document.body.classList.toggle('kmms-assistant', asst);   // 조교 계정: 초등 학생·시험지는 안 보임 (데일리테스트 화면엔 중등만)
+  document.body.classList.toggle('kmms-assistant', asst);   // 조교 계정: 담당 반 없이 초등·중등·고등 전체
   if (asst) setCurrentTeacher('');
   const lt = asst ? '조교' : lockedTeacher();
   if (lt && !asst) setCurrentTeacher(lt);
@@ -83,8 +83,8 @@ function setCurrentTeacher(t) {
 }
 // 원장님처럼 모든 학년·모든 학생을 채점/조회해야 하는 선생님 — 이 선생님을 고르면 담당 학생 제한 없이 전체가 다 보임
 const ALL_ACCESS_TEACHERS = ['차성빈'];
-// 조교 계정 — 담당 반 없이 중등·고등 모든 학생을 채점/조회할 수 있음. 초등은 안 보임. (아이디 기준, 소문자)
-const ASSISTANT_ACCOUNTS = ['kastle-6@kastlemath.local'];
+// 조교 계정 — 담당 반 없이 초등·중등·고등 모든 학생을 채점/조회할 수 있음 (아이디 기준, 소문자)
+const ASSISTANT_ACCOUNTS = ['kastle-6@kastlemath.local', 'kastle-7@kastlemath.local'];
 function isAssistantAccount() {
   if (window.KMMS && window.KMMS.demo) return false;
   const s = window.KMMS && window.KMMS.staff;
@@ -110,7 +110,6 @@ function isDailyStudent(st) { return !isEntranceStudent(st) && /^(초|중)/.test
 let studentsShowHidden = false;   // 학생 관리 화면에서만 켜지는 "숨긴 학생도 보기"
 function inStudentScope(st) {
   const sc = appScope();
-  if (isAssistantAccount() && isElementaryGrade(st.examGrade || st.grade)) return false;   // 조교 계정은 초등 학생 안 보임
   if (st.hidden && !(sc === 'all' && studentsShowHidden)) return false;
   if (sc === 'all') return true;
   if (sc === 'elem') return isDailyStudent(st);
@@ -120,7 +119,6 @@ function inStudentScope(st) {
 }
 function inRoundScope(r) {
   const sc = appScope();
-  if (isAssistantAccount() && isElementaryGrade(r.grade)) return false;   // 조교 계정은 초등 시험지 안 보임
   if (sc === 'all') return true;
   if (sc === 'elem') return isDailyRound(r);
   if (sc === 'entrance') return isEntranceRound(r);
@@ -2878,7 +2876,6 @@ function populateScoreGradeSel() {
     // 그 학년에 아직 등록된 시험지(회차)가 없어도 학년 자체는 미리 열어둠 — 학생이 들어오면 바로 쓸 수 있게
     grades = Array.from(new Set([...grades, ...ELEMENTARY_GRADES]));
   }
-  if (isAssistantAccount()) grades = grades.filter(g => !isElementaryGrade(g));   // 조교 계정은 초등 학년 안 보임
   grades.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const mineGrades = getCurrentTeacher() && !hasAllAccess() ? grades.filter(g => myStudents.some(s => (s.examGrade || s.grade) === g)) : [];
   const otherGrades = grades.filter(g => !mineGrades.includes(g));
