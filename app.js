@@ -12,9 +12,11 @@ const COMPETENCY_DESCRIPTIONS = {
   '정보처리': '실생활·수학적 상황의 자료를 탐색·수집·처리해 합리적으로 판단하고, 교구·공학 도구로 추상적 내용을 시각화해 직관적으로 이해하며 기르는 능력',
 };
 // 시험지 파일은 두 가지로 다룸:
-// - 분석용(AI에 보내기): 최대 20MB까지 받음. 큰 사진은 자동으로 줄여서(AI가 받는 이미지 한도 5MB 이내) 씀
+// - 분석용(AI에 보내기): 최대 50MB까지 받음(서버 저장소 Free 플랜 한도). 큰 사진은 자동으로 줄여서(AI가 받는 이미지 한도 5MB 이내) 쓰고,
+//   큰 PDF(18MB 넘음)는 AI 한 번 요청 한도(32MB) 안에 들도록 쪽마다 사진으로 바꿔 가벼운 PDF로 줄여서 씀
 // - 보관용(이 컴퓨터 저장공간에 남기기): 1MB 이하일 때만. 브라우저 저장공간이 총 5MB 정도라, 큰 파일을 남기면 학생·채점 기록 저장이 실패함
-const MAX_ANALYZE_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_ANALYZE_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_PDF_FOR_AI_BYTES = 18 * 1024 * 1024;
 const MAX_IMAGE_FOR_AI_BYTES = 3.5 * 1024 * 1024;
 const MAX_EXAM_FILE_BYTES = 1 * 1024 * 1024;
 const STANDARD_CLASSES = ['MM1-BETA','MM2-GAMMA','MM3-BETA','MH1-GAMMA','MH2-ALPHA','MH2-GAMMA','MH3-정시','TM1-GAMMA','TM2-GAMMA','TM3-GAMMA','TH1-BETA','TH2-BETA','TH1-ALPHA','SH2-ALPHA','SH2-기하','MP-INDV1','MP-INDV2','TP-INDV1','TP-INDV2','입학테스트'];
@@ -133,6 +135,26 @@ function filterByCurrentTeacher(students) {
   const scoped = students.filter(inStudentScope);
   return t && !hasAllAccess() ? scoped.filter(s => s.teacher === t) : scoped;
 }
+// 학생 관리 목록·데일리 반별 현황판의 "담당 선생님 보기" 칸 (전체 / 다섯 선생님) — 로그인 선생님 고정과 별개로 원장·조교도 골라 볼 수 있게.
+// 두 화면이 같은 값을 쓰고 이 컴퓨터에 기억함
+const VIEW_TEACHER_KEY = 'kmms_view_teacher';
+function viewTeacher() { try { const v = localStorage.getItem(VIEW_TEACHER_KEY) || ''; return TEACHER_OPTIONS.includes(v) ? v : ''; } catch (e) { return ''; } }
+function fillViewTeacherSelects() {
+  const v = viewTeacher();
+  document.querySelectorAll('.view-teacher-sel').forEach(sel => {
+    sel.innerHTML = '<option value="">담당 선생님: 전체</option>' + TEACHER_OPTIONS.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)} 선생님 반</option>`).join('');
+    sel.value = v;
+  });
+}
+function byViewTeacher(list) { const t = viewTeacher(); return t ? list.filter(s => s.teacher === t) : list; }
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.view-teacher-sel').forEach(sel => sel.addEventListener('change', () => {
+    try { localStorage.setItem(VIEW_TEACHER_KEY, sel.value); } catch (e) {}
+    fillViewTeacherSelects();
+    try { renderStudents(); } catch (e) {}
+    try { renderElemStatus(); } catch (e) {}
+  }));
+});
 // 드롭다운용: 담당 선생님을 고르면 그 선생님 학생이 맨 위, 다른 선생님 반 학생은 아래에 따로 묶여서 함께 보임
 // (숨기지 않아서 다른 반 학생도 바로 채점·조회할 수 있음). 담당 선생님을 안 고르면 전부 한 줄로.
 function splitMineAndOthers(students) {
@@ -469,7 +491,7 @@ async function analyzeExamWithAI() {
   const btn = document.getElementById('aiAnalyzeBtn');
   const status = document.getElementById('aiAnalyzeStatus');
   if (!pendingExamFile || !pendingExamFile.dataUrl) {
-    status.textContent = '먼저 시험지를 업로드해주세요 (이미지나 PDF, 20MB 이하).';
+    status.textContent = '먼저 시험지를 업로드해주세요 (이미지나 PDF, 50MB 이하).';
     status.style.color = 'var(--critical)';
     return;
   }
@@ -929,7 +951,8 @@ function renderStudents() {
   const hiddenCount = state.students.filter(s => s.hidden).length;
   const hiddenLabel = document.getElementById('studentHiddenCount');
   if (hiddenLabel) hiddenLabel.textContent = hiddenCount ? `(숨긴 학생 ${hiddenCount}명)` : '';
-  const filtered = filterByCurrentTeacher(state.students).filter(s => studentMatchesSearch(s.name, query));
+  fillViewTeacherSelects();
+  const filtered = byViewTeacher(filterByCurrentTeacher(state.students)).filter(s => studentMatchesSearch(s.name, query));
   if (!state.students.length) {
     wrap.innerHTML = '<div class="empty-state">아직 등록된 학생이 없어요. 위에서 학생을 추가해보세요.</div>';
   } else if (!filtered.length) {
@@ -1172,9 +1195,36 @@ async function shrinkImageForAI(file) {
   return blob;
 }
 
-// 올린 파일을 분석에 쓸 수 있는 형태로 준비함. 큰 사진은 줄이고, PDF는 그대로 둠(20MB 이하만 여기까지 옴)
+// 큰 PDF를 쪽마다 JPEG로 그려 가벼운 PDF로 다시 만듦 (AI 요청 한도 안에 들게). 화질을 조금씩 낮추며 18MB 아래가 될 때까지
+async function shrinkPdfForAI(file) {
+  if (!window.RETEST || !window.RETEST.loadPdfJs || !(window.jspdf && window.jspdf.jsPDF)) throw new Error('pdf tools missing');
+  const lib = await window.RETEST.loadPdfJs();
+  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  for (const [scale, q] of [[2, 0.8], [1.6, 0.7], [1.3, 0.6]]) {
+    let doc = null;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const vp1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale });
+      const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const orient = vp1.width > vp1.height ? 'l' : 'p';
+      if (!doc) doc = new window.jspdf.jsPDF({ orientation: orient, unit: 'pt', format: [vp1.width, vp1.height] });
+      else doc.addPage([vp1.width, vp1.height], orient);
+      doc.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, vp1.width, vp1.height);
+    }
+    const blob = doc.output('blob');
+    if (blob.size <= MAX_PDF_FOR_AI_BYTES) return blob;
+  }
+  throw new Error('pdf too large');
+}
+// 올린 파일을 분석에 쓸 수 있는 형태로 준비함. 큰 사진은 줄이고, 큰 PDF(18MB 넘음)도 가벼운 PDF로 줄임(50MB 이하만 여기까지 옴)
 async function prepareExamFileForAI(file) {
   const isImage = (file.type || '').startsWith('image/');
+  if (!isImage && /pdf/i.test(file.type || file.name) && file.size > MAX_PDF_FOR_AI_BYTES) {
+    const blob = await shrinkPdfForAI(file);
+    return { name: file.name, dataUrl: await readFileAsDataUrl(blob), size: blob.size, resized: true, originalSize: file.size };
+  }
   if (isImage && file.size > MAX_IMAGE_FOR_AI_BYTES) {
     const blob = await shrinkImageForAI(file);
     if (!blob || blob.size > 5 * 1024 * 1024) throw new Error('image too large');
@@ -1416,7 +1466,7 @@ function dailyClassGrade(cls) {
   return Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || '';
 }
 function dailyClassGroups() {
-  const kids = filterByCurrentTeacher(state.students).filter(s => s.class);
+  const kids = byViewTeacher(filterByCurrentTeacher(state.students)).filter(s => s.class);
   const by = new Map();
   kids.forEach(s => { if (!by.has(s.class)) by.set(s.class, []); by.get(s.class).push(s); });
   return [...by.entries()].map(([cls, list]) => ({ cls, list: list.sort((x, y) => (x.name || '').localeCompare(y.name || '', 'ko')), teacher: list[0].teacher || '' }))
@@ -1427,6 +1477,7 @@ function renderElemStatus() {
   if (!card) return;
   if (appScope() !== 'elem') { card.style.display = 'none'; return; }
   card.style.display = '';
+  fillViewTeacherSelects();
   const date = esDateNow();
   document.getElementById('esLabel').textContent = `${shortDate(date)} (${weekdayKo(date)})` + (date === toISODate(new Date()) ? ' · 오늘' : '');
   const can = window.KMMS && !window.KMMS.demo;
@@ -1518,7 +1569,7 @@ async function elemHandleFile(sid, n, kind, file) {
   if (!window.KMMS) { toast('로그인한 뒤에 올릴 수 있어요.'); return; }
   if (window.KMMS.demo) { toast('체험(guest) 모드에서는 시험지를 올릴 수 없어요.'); return; }
   if (!file || !/^(application\/pdf|image\/)/.test(file.type)) { toast('PDF나 사진 파일만 올릴 수 있어요.'); return; }
-  if (file.size > 20 * 1024 * 1024) { toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 20MB 이하로 올려주세요.`); return; }
+  if (file.size > MAX_ANALYZE_FILE_BYTES) { toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 50MB 이하로 올려주세요.`); return; }
   const s = state.students.find(x => x.id === sid);
   if (!s) return;
   const info = elemWeekInfo();
@@ -1598,8 +1649,8 @@ let dailyQueueBusy = false;
 function dailyEnqueue(cls, files) {
   if (!window.KMMS) { toast('로그인한 뒤에 올릴 수 있어요.'); return; }
   if (window.KMMS.demo) { toast('체험(guest) 모드에서는 시험지를 올릴 수 없어요.'); return; }
-  const ok = [...files].filter(f => /^(application\/pdf|image\/)/.test(f.type) && f.size <= 20 * 1024 * 1024);
-  if (ok.length < files.length) toast('PDF·사진(20MB 이하)만 올려요. 나머지 파일은 건너뛰어요.');
+  const ok = [...files].filter(f => /^(application\/pdf|image\/)/.test(f.type) && f.size <= MAX_ANALYZE_FILE_BYTES);
+  if (ok.length < files.length) toast('PDF·사진(50MB 이하)만 올려요. 나머지 파일은 건너뛰어요.');
   const date = esDateNow();
   ok.forEach(file => dailyQueue.push({ cls, file, date }));
   if (ok.length) toast(`${cls} 시험지 ${ok.length}개를 차례로 올리고 유형을 분류해요.`);
@@ -2252,7 +2303,7 @@ function openWsUpload(file, opt) {
   opt = opt || {};
   if (!window.KMMS) { toast('로그인한 뒤에 올릴 수 있어요.'); return; }
   if (!/^(application\/pdf|image\/)/.test(file.type)) { toast('PDF나 사진 파일만 올릴 수 있어요.'); return; }
-  if (file.size > 20 * 1024 * 1024) { toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 20MB 이하로 올려주세요.`); return; }
+  if (file.size > MAX_ANALYZE_FILE_BYTES) { toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 50MB 이하로 올려주세요.`); return; }
   closeWsModal();
   const uploadRetest = r => {
     closeWsModal();
@@ -2582,7 +2633,7 @@ function renderRetestUpload() {
     const go = f => {
       if (!f) return;
       if (!/^(application\/pdf|image\/)/.test(f.type)) { toast('PDF나 사진 파일만 올릴 수 있어요.'); return; }
-      if (f.size > 20 * 1024 * 1024) { toast('파일이 너무 커요. 20MB 이하로 올려주세요.'); return; }
+      if (f.size > MAX_ANALYZE_FILE_BYTES) { toast('파일이 너무 커요. 50MB 이하로 올려주세요.'); return; }
       uploadRetestOnly(document.getElementById('rtNewGrade').value, document.getElementById('rtNewWeek').value, f);
     };
     const pick = document.getElementById('rtNewPick');
@@ -2769,7 +2820,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (file.size > MAX_ANALYZE_FILE_BYTES) {
       pendingExamFile = null;
       renderExamFileInfo();
-      toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 20MB 이하로 올려주세요. 사진이면 해상도를 낮춰 다시 찍거나, PDF면 용량을 줄여주세요.`);
+      toast(`파일이 너무 커요 (${(file.size / 1024 / 1024).toFixed(1)}MB). 50MB 이하로 올려주세요. 사진이면 해상도를 낮춰 다시 찍거나, PDF면 용량을 줄여주세요.`);
       return;
     }
     prepareExamFileForAI(file).then(prepared => {
@@ -2778,7 +2829,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (window.KMMS) prepared.stagedPromise = window.KMMS.stageExam(prepared);
       pendingExamFile = prepared;
       renderExamFileInfo();
-      if (prepared.resized) toast(`사진이 커서 AI 분석용으로 ${(prepared.size / 1024 / 1024).toFixed(1)}MB로 줄였어요.`);
+      if (prepared.resized) toast(`${/pdf/i.test(file.type || file.name) ? 'PDF' : '사진'}가 커서 ${(prepared.originalSize / 1024 / 1024).toFixed(1)}MB → ${(prepared.size / 1024 / 1024).toFixed(1)}MB로 줄여서 올려요.`);
     }).catch(err => {
       console.error(err);
       pendingExamFile = null;
