@@ -104,7 +104,7 @@ function appScope() {
 // (2026-12-21 이전의 "캐치유테스트 초등" 회차(elem: true)는 미니캐치유라서 데일리가 아니라 캐치유테스트로 봄)
 function isDailyRound(r) { return !!(r && r.daily); }
 // 지금 화면에서 새로 만드는 회차에 그 화면의 표시를 붙임 (데일리테스트 화면 → daily)
-function tagRoundForScope(r) { if (r && appScope() === 'elem') r.daily = true; return r; }
+function tagRoundForScope(r) { if (r && (examScope || appScope()) === 'elem') r.daily = true; return r; }
 // 데일리테스트를 보는 학생: 초등·중등 (입학테스트 반 제외)
 function isDailyStudent(st) { return !isEntranceStudent(st) && /^(초|중)/.test(st.examGrade || st.grade || ''); }
 let studentsShowHidden = false;   // 학생 관리 화면에서만 켜지는 "숨긴 학생도 보기"
@@ -483,6 +483,7 @@ async function analyzeExamWithAI() {
     : { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } };
 
   btn.disabled = true;
+  examScope = appScope();
   status.style.color = 'var(--muted)';
   status.textContent = '분석 중이에요... (몇 초에서 1분 정도 걸려요)';
   let usage = null;
@@ -535,6 +536,7 @@ async function analyzeExamWithAI() {
     status.textContent = '분석 실패: ' + err.message + usageCostText(usage);
   } finally {
     btn.disabled = false;
+    examScope = '';
   }
 }
 
@@ -1216,6 +1218,13 @@ function renderExamFileInfo() {
   }
 }
 
+// 시험지를 읽거나 AI가 분석하는 중인지. 이때 화면을 다시 그리면서 양식을 비우면 올린 파일·반 연결이 사라지므로 renderAll 은 양식을 건드리지 않음
+let examStarting = false;   // startMainExamAnalysis: 파일을 읽는 동안
+let examScope = '';         // 분석을 시작한 화면 (분석 중에 다른 화면으로 옮겨도 시작한 화면의 시험지로 저장)
+function examBusy() {
+  const btn = document.getElementById('aiAnalyzeBtn');
+  return examStarting || !!(btn && btn.disabled);
+}
 function resetRoundForm() {
   editingRoundId = null;
   pendingExamFile = null;
@@ -1638,15 +1647,20 @@ async function dailyUploadOne({ cls, file, date }) {
     }
   }
   // 처음 보는 시험지: AI가 유형을 분류하고 자동으로 회차 저장 (저장 때 이 반의 데일리 회차로 붙음 — roundForm submit 의 dailyClass)
+  for (let k = 0; k < 180 && examBusy(); k++) await new Promise(res => setTimeout(res, 1000));   // 다른 시험지를 분석하는 중이면 끝날 때까지 기다림
   const before = new Set(state.rounds.map(r => r.id));
   await startMainExamAnalysis(file, grade, { statusId: 'esAnalyzeStatus', elem: { dailyClass: cls, grade, date, title, session: n } });
   // 분석·저장이 끝날 때까지 기다린 뒤 다음 파일로 (최대 3분)
   for (let k = 0; k < 180; k++) {
     await new Promise(res => setTimeout(res, 1000));
     const made = state.rounds.find(r => !before.has(r.id) && r.dailyClass === cls && r.date === date);
-    const btn = document.getElementById('aiAnalyzeBtn');
     if (made) return;
-    if (k > 5 && btn && !btn.disabled && !pendingElemExtras) { toast(`${file.name}: 유형 분류를 끝내지 못했어요. 시험지 탭에서 확인해 주세요.`); return; }
+    // 분석이 끝났는데 회차가 없으면 실패한 것 — 이유를 알려 주고 바로 다음 파일로 (예전에는 말없이 3분을 기다려서 다시 올려도 안 되는 것처럼 보였음)
+    if (!examBusy()) {
+      const why = (document.getElementById('aiAnalyzeStatus') || {}).textContent || '';
+      alert(`${cls} 시험지를 올리지 못했어요.\n${file.name}\n\n${why}\n\n다시 올려 주세요.`);
+      return;
+    }
   }
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -2214,8 +2228,12 @@ function closeWsModal() { const m = document.getElementById('wsModal'); if (m) m
 // 주차는 시험지(제목·인쇄된 주차)가 우선, 없으면 현황판에서 보고 있는 주차의 금요일로 정함
 async function startMainExamAnalysis(file, grade, opt) {
   opt = opt || {};
-  const btn = document.getElementById('aiAnalyzeBtn');
-  if (btn && btn.disabled) { toast('분석 중인 시험지가 있어요. 끝난 뒤 다시 올려주세요.'); return; }
+  if (examBusy()) { toast('분석 중인 시험지가 있어요. 끝난 뒤 다시 올려주세요.'); return; }
+  examStarting = true;
+  try { await prepareMainExam(file, grade, opt); } finally { examStarting = false; }
+}
+async function prepareMainExam(file, grade, opt) {
+  pendingElemExtras = null;   // 앞서 실패한 시험지의 반·학생 연결이 남아 있지 않게
   resetRoundForm();
   const gsel = document.getElementById('roundGrade');
   if (grade) { gsel.value = grade; gsel.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -2828,8 +2846,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!date) { toast('날짜를 선택해주세요.'); return; }
     if (!grade) { toast('학년을 선택해주세요.'); return; }
     const ENTRANCE_TITLE = /입학\s*(테스트|TEST)/i;
-    if (appScope() === 'entrance' && !ENTRANCE_TITLE.test(title)) title = title ? '입학테스트 ' + title : grade + ' 입학테스트';
-    else if (appScope() === 'regular' && ENTRANCE_TITLE.test(title)) toast('제목에 "입학테스트"가 들어 있어서 입학테스트 탭의 시험지로 분류돼요. 캐치유테스트에서는 보이지 않아요.');
+    const scope = examScope || appScope();
+    if (!ex && scope === 'entrance' && !ENTRANCE_TITLE.test(title)) title = title ? '입학테스트 ' + title : grade + ' 입학테스트';
+    else if (scope === 'regular' && ENTRANCE_TITLE.test(title)) toast('제목에 "입학테스트"가 들어 있어서 입학테스트 탭의 시험지로 분류돼요. 캐치유테스트에서는 보이지 않아요.');
     const types = readTypeRows();
     if (!types.length) { toast('유형을 최소 1개 이상 입력해주세요.'); return; }
     const covered = new Set();
@@ -6368,7 +6387,7 @@ function renderAll() {
   const logoEl = document.getElementById('topbarLogo');
   if (logoEl) logoEl.innerHTML = logoBlock();
   renderStudents();
-  resetRoundForm();
+  if (!examBusy()) resetRoundForm();   // 분석 중에 "화면에 반영"을 누르거나 화면을 옮겨도 올리던 시험지가 사라지지 않게
   renderRounds();
   populateSelects();
   renderScoreTab();
