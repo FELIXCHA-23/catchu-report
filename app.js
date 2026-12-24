@@ -1755,9 +1755,9 @@ function renderEntranceStatus() {
   }).join('') + pendHtml;
 }
 
-/* ===== 채점 입력: 주간 시험지 업로드 현황 (중1~고2) ===== */
+/* ===== 채점 입력: 주간 시험지 업로드 현황 (중1~고3) ===== */
 let wsWeekOffset = 0;
-const WS_GRADES_ALL = ['중1', '중2', '중3', '고1', '고2'];
+const WS_GRADES_ALL = ['중1', '중2', '중3', '고1', '고2', '고3'];
 // 선생님마다 맡는 학년대를 제한하려면 여기에 적음 (예: { '선생님': ['고'] }).
 // 2026-11-20 원장님 요청: 모든 선생님이 모든 학년 시험지를 올릴 수 있게 — 제한 없음
 const TEACHER_ONLY_LEVEL = {};
@@ -2326,7 +2326,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const wsTitle = card.querySelector('h2');
   if (wsTitle) wsTitle.addEventListener('click', () => card.classList.toggle('ws-open'));
   const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-  // 채점 입력 화면(업로드 현황 카드 안팎, 고2 아래 빈 곳까지)의 어디에 놓아도 받음. 다른 탭에서는 동작하지 않음
+  // 채점 입력 화면(업로드 현황 카드 안팎, 고3 아래 빈 곳까지)의 어디에 놓아도 받음. 다른 탭에서는 동작하지 않음
   const inZone = e => {
     const panel = document.getElementById('panel-score');
     return !!panel && panel.classList.contains('active') && document.body.classList.contains('view-catchu')
